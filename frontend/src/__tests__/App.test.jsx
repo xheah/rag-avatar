@@ -34,8 +34,10 @@ vi.mock('lucide-react', () => ({
   Trash2: () => <span aria-label="trash-icon">🗑</span>,
   Loader2: () => <span aria-label="loader">…</span>,
   BrainCircuit: () => <span aria-label="brain">🧠</span>,
-  Mic: () => <span data-testid="mic-icon">Mic</span>,
-  MicOff: () => <span data-testid="micoff-icon">MicOff</span>,
+  Mic: props => <span {...props} data-testid="mic-icon" />,
+  MicOff: props => <span {...props} data-testid="micoff-icon" />,
+  Bot: () => <span />,
+  Sparkles: () => <span />,
 }));
 
 // 2. VAD — never initialise hardware mic
@@ -44,7 +46,7 @@ vi.mock('@ricky0123/vad-web', () => ({
     new: vi.fn(() => Promise.resolve({
       start: vi.fn(),
       pause: vi.fn(),
-      destroy: vi.fn(),
+      destroy: vi.fn(async () => {}),
     })),
   },
 }));
@@ -75,6 +77,7 @@ if (typeof Element !== 'undefined') {
 }
 
 // FakeAudioContext — minimal stub for the audio pipeline
+const audioSources = [];
 class FakeAudioContext {
   constructor() { this.state = 'running'; this.currentTime = 0; }
   createBuffer(_ch, _len, _sr) {
@@ -85,8 +88,9 @@ class FakeAudioContext {
     };
   }
   createBufferSource() {
-    return { buffer: null, connect: vi.fn(), start: vi.fn(), disconnect: vi.fn(),
-             addEventListener: vi.fn() };
+    const source = { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() };
+    audioSources.push(source);
+    return source;
   }
   resume() { return Promise.resolve(); }
   close() { this.state = 'closed'; return Promise.resolve(); }
@@ -107,8 +111,8 @@ const makeMockPC = () => ({
   close: vi.fn(),
   localDescription: { sdp: 'fake', type: 'offer' },
 });
-vi.stubGlobal('RTCPeerConnection', vi.fn(makeMockPC));
-vi.stubGlobal('RTCSessionDescription', vi.fn(x => x));
+vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return makeMockPC(); }));
+vi.stubGlobal('RTCSessionDescription', vi.fn(function (description) { return description; }));
 
 // WebSocket stub — App opens one on mount for the control channel
 class FakeWebSocket {
@@ -198,6 +202,7 @@ async function importApp() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  audioSources.length = 0;
   if (typeof Element !== 'undefined') {
     Element.prototype.scrollIntoView = () => {};
   }
@@ -216,7 +221,7 @@ async function sendViaEnter(input, text) {
     fireEvent.change(input, { target: { value: text } });
   });
   await act(async () => {
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+    fireEvent.submit(input.form);
   });
 }
 
@@ -242,7 +247,7 @@ describe('App — rendering', () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    expect(screen.getByPlaceholderText(/Type here/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Type your response...')).toBeInTheDocument();
   });
 
   it('renders a voice mode toggle with a mic icon', async () => {
@@ -272,7 +277,7 @@ describe('App — isBusyRef double-send guard (Fix #1)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, '');
 
     const streamCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/chat_stream'));
@@ -284,7 +289,7 @@ describe('App — isBusyRef double-send guard (Fix #1)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'Hello!');
     await act(async () => { await new Promise(r => setTimeout(r, 100)); });
 
@@ -305,7 +310,7 @@ describe('App — streamGenRef stale-audio guard (Fix #5)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
 
     // First send
     await sendViaEnter(input, 'First');
@@ -327,12 +332,135 @@ describe('App — streamGenRef stale-audio guard (Fix #5)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('App — SSE event handling', () => {
+  it('keeps the text reply when no audio arrives', async () => {
+    setupFetch([{ type: 'chunk', content: '<speech>Try acknowledging the concern first.</speech>' }]);
+    const App = await importApp();
+    render(<App />);
+
+    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Hello');
+    expect(screen.getByText('Try acknowledging the concern first.')).toBeInTheDocument();
+    expect(screen.getByText('Audio unavailable for this reply.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Ready');
+  });
+
+  it('cancels a pending reply and accepts another message', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }))
+      .mockResolvedValueOnce(makeFakeStream([{ type: 'chunk', content: 'The next reply.' }]));
+    const App = await importApp();
+    render(<App />);
+
+    const input = screen.getByRole('textbox', { name: 'Your response' });
+    await sendViaEnter(input, 'First message');
+    expect(screen.getByRole('status')).toHaveTextContent('Preparing reply');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel reply' })); });
+    expect(fetchSpy.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(screen.getByText('Reply canceled.')).toBeInTheDocument();
+
+    await sendViaEnter(input, 'Second message');
+    expect(screen.getByText('The next reply.')).toBeInTheDocument();
+  });
+
+  it('shows the active scenario and the score and feedback from a quiz event', async () => {
+    setupFetch([
+      { type: 'chunk', content: '<speech>Score: 75%. How would you handle a discount request?</speech>' },
+      { type: 'quiz', content: {
+        scenario: 'How would you handle a discount request?',
+        feedback: { score: 75, strength: 'You acknowledged the budget.', next_step: 'Ask how they measure value.' },
+      } },
+    ]);
+    const App = await importApp();
+    render(<App />);
+
+    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'I would ask about the budget.');
+    expect(screen.getByRole('region', { name: 'Current scenario' })).toHaveTextContent('How would you handle a discount request?');
+    expect(screen.getByRole('region', { name: 'Quiz feedback' })).toHaveTextContent('75%');
+    expect(screen.getByText('You acknowledged the budget.')).toBeInTheDocument();
+    expect(screen.getByText('Ask how they measure value.')).toBeInTheDocument();
+  });
+
+  it('shows live transcription, submits speech, and lets another utterance interrupt audio', async () => {
+    const fetchSpy = setupFetch([
+      { type: 'chunk', content: '<speech>Here’s your next scenario.</speech>' },
+      { type: 'audio_chunk', content: 'AAAAAA==' },
+    ]);
+    const App = await importApp();
+    const { MicVAD } = await import('@ricky0123/vad-web');
+    render(<App />);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enable Voice Mode' })); });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith('/api/offer', expect.anything()));
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting microphone');
+    const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+    const channel = peer.createDataChannel.mock.results[0].value;
+    await act(async () => { channel.onopen(); });
+    expect(screen.getByRole('status')).toHaveTextContent('Listening');
+
+    function transcript(text, final) {
+      channel.onmessage({ data: JSON.stringify({
+        type: 'Results', is_final: final, speech_final: final,
+        channel: { alternatives: [{ transcript: text }] },
+      }) });
+    }
+    await act(async () => { transcript('Start', false); });
+    expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
+    expect(screen.getByLabelText('Live transcript')).toHaveTextContent('Start');
+    await act(async () => { transcript('Start quiz', true); });
+    expect(screen.getByText('Start quiz')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Speaking');
+
+    await act(async () => { MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
+    expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
+  });
+
+  it('shows a stream error and accepts another message', async () => {
+    const fetchSpy = setupFetch([{ type: 'error', message: 'Groq took too long to reply.' }]);
+    const App = await importApp();
+    render(<App />);
+
+    const input = screen.getByPlaceholderText('Type your response...');
+    await sendViaEnter(input, 'Hello');
+    expect(screen.getByRole('alert')).toHaveTextContent('Groq took too long to reply.');
+
+    await sendViaEnter(input, 'Hello again');
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream')).toHaveLength(2);
+  });
+
+  it('replaces the typing indicator when the stream returns no reply', async () => {
+    setupFetch();
+    const App = await importApp();
+    render(<App />);
+
+    await sendViaEnter(screen.getByPlaceholderText('Type your response...'), 'Hello');
+    expect(screen.getByRole('alert')).toHaveTextContent('The tutor returned an empty reply.');
+  });
+
+  it('times out a chat request that receives no stream data', async () => {
+    const App = await importApp();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation((_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }));
+      render(<App />);
+
+      await sendViaEnter(screen.getByPlaceholderText('Type your response...'), 'Hello');
+      await act(async () => { await vi.advanceTimersByTimeAsync(25000); });
+      expect(screen.getByRole('alert')).toHaveTextContent('The tutor took too long to reply.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('appends the user message immediately on send', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'My test question');
 
     await waitFor(() => {
@@ -345,7 +473,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'Hello');
 
     await waitFor(() => {
@@ -358,7 +486,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await expect(
       act(async () => { await sendViaEnter(input, 'Hello'); })
     ).resolves.not.toThrow();
@@ -388,7 +516,7 @@ describe('App — session clear', () => {
     await act(async () => { render(<App />); });
 
     // First add a message
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'Something I said');
     await waitFor(() => expect(screen.getByText('Something I said')).toBeInTheDocument());
 
@@ -422,7 +550,7 @@ describe('App — message accumulation', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'Unique user prompt 123');
 
     await waitFor(() => {
@@ -435,7 +563,7 @@ describe('App — message accumulation', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText(/Type here/i);
+    const input = screen.getByPlaceholderText('Type your response...');
     await sendViaEnter(input, 'Test clear input');
 
     await waitFor(() => {

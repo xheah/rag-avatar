@@ -16,7 +16,9 @@ Test groups
 """
 
 import json
+import httpx
 import pytest
+from groq import AuthenticationError
 from unittest.mock import patch, MagicMock, AsyncMock
 
 
@@ -97,6 +99,7 @@ def _stream_patches():
         yield end
 
     mock_stream = MagicMock()
+    mock_stream.__aenter__.return_value = mock_stream
     mock_stream.__aiter__ = lambda s: _async_iter_chunks(token_chunks).__aiter__()
 
     async_llm_mock = AsyncMock(return_value=mock_stream)
@@ -258,6 +261,50 @@ class TestChatEndpoint:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TestChatStreamEndpoint:
+
+    @pytest.mark.asyncio
+    async def test_quiz_metadata_is_emitted_separately_from_spoken_text(self, async_client):
+        async def quiz_stream(**_):
+            yield '<speech>Ask about budget. What is the timeline?</speech><qui'
+            yield 'z>{"scenario":"What is the timeline?","feedback":'
+            yield '{"score":75,"strength":"Asked about budget.","next_step":"Check urgency."}}</quiz>'
+
+        with (
+            patch("src.api.generate_rag_response_v4_stream", new=quiz_stream),
+            patch("src.api.get_closest_matches", return_value=[]),
+            patch("src.api.TTSOrchestrator.connect", autospec=True, side_effect=lambda tts: setattr(tts, "ws", True)),
+            patch("src.api.TTSOrchestrator.send_text", new_callable=AsyncMock) as synthesize,
+            patch("src.api.TTSOrchestrator.close", new_callable=AsyncMock),
+        ):
+            response = await async_client.post("/api/chat_stream", json={"message": "My answer", "session_id": "quiz-test"})
+
+        events = await _collect_sse_payloads(response)
+        quiz = next(event["content"] for event in events if event["type"] == "quiz")
+        assert quiz == {
+            "scenario": "What is the timeline?",
+            "feedback": {"score": 75, "strength": "Asked about budget.", "next_step": "Check urgency."},
+        }
+        assert "".join(call.args[0] for call in synthesize.await_args_list) == "Ask about budget. What is the timeline?"
+
+    @pytest.mark.asyncio
+    async def test_provider_failure_returns_safe_error_and_ends_stream(self, async_client):
+        async def failed_stream(**_):
+            request = httpx.Request("POST", "https://api.groq.com")
+            response = httpx.Response(401, request=request)
+            raise AuthenticationError("raw provider error", response=response, body=None)
+            yield
+
+        with (
+            patch("src.api.generate_rag_response_v4_stream", new=failed_stream),
+            patch("src.api.get_closest_matches", return_value=[]),
+            patch.dict("os.environ", {"CARTESIA_API_KEY": ""}),
+        ):
+            response = await async_client.post("/api/chat_stream", json={"message": "hi"})
+
+        events = await _collect_sse_payloads(response)
+        assert [event["type"] for event in events] == ["error", "done"]
+        assert "Groq rejected the API key" in events[0]["message"]
+        assert "raw provider error" not in response.text
 
     @pytest.mark.asyncio
     async def test_returns_200_status(self, async_client):

@@ -6,6 +6,8 @@ import websockets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, StreamingResponse
+from groq import APIConnectionError, APIStatusError, APITimeoutError, AuthenticationError, RateLimitError
+from httpx import TimeoutException
 from pydantic import BaseModel
 from typing import Dict, Optional
 import aiortc
@@ -19,7 +21,7 @@ from src.vectorstore.retriever import get_closest_matches
 from src.vectorstore.database_creation import initialize_database
 from src.llm.prompts import (
     adaptive_router, generate_chat_response, generate_rag_response_v4, rewrite_query,
-    generate_chat_response_stream, generate_rag_response_v4_stream
+    generate_chat_response_stream, generate_rag_response_v4_stream, parse_quiz_turn
 )
 
 app = FastAPI(title="RAG Avatar API")
@@ -132,16 +134,20 @@ class TTSOrchestrator:
         self.timestamps = {"t_first_audio": None}
 
     async def connect(self):
+        if not self.cartesia_api_key:
+            return
         import uuid
         self.context_id = str(uuid.uuid4())
         try:
             self.ws = await websockets.connect(
-                f"wss://api.cartesia.ai/tts/websocket?api_key={self.cartesia_api_key}&cartesia_version=2026-03-01"
+                f"wss://api.cartesia.ai/tts/websocket?api_key={self.cartesia_api_key}&cartesia_version=2026-03-01",
+                open_timeout=4.0,
+                close_timeout=2.0,
             )
             self.receiver_task = asyncio.create_task(self._receiver_loop())
             self.watcher_task = asyncio.create_task(self._cancel_watcher())
         except Exception as e:
-            print(f"Cartesia WebSocket Connection failed: {e}")
+            print(f"Cartesia WebSocket connection failed: {type(e).__name__}")
             self.ws = None
 
     async def _receiver_loop(self):
@@ -167,12 +173,13 @@ class TTSOrchestrator:
                         recv_seg['idx'] += 1
                     elif data.get("type") == "error":
                         print(f"Cartesia Error: {data.get('error')}")
+                        break
         except Exception as e:
             print(f"Cartesia receiver error: {e}")
 
     async def _cancel_watcher(self):
         await self.cancel_event.wait()
-        if self.ws and not self.ws.closed:
+        if self.ws:
             try:
                 await self.ws.close()
             except Exception:
@@ -183,7 +190,7 @@ class TTSOrchestrator:
             return
         req = {
             "context_id": self.context_id,
-            "model_id": "sonic-turbo",
+            "model_id": "sonic-3.6-2026-08-27",
             "transcript": text,
             "voice": {
                 "mode": "id",
@@ -203,48 +210,50 @@ class TTSOrchestrator:
         except Exception as e:
             print(f"Cartesia send error: {e}")
 
-    async def close(self):
+    async def close(self, drain: bool):
         if self.watcher_task:
             self.watcher_task.cancel()
         if self.ws:
             try:
-                if self.receiver_task and not self.cancel_event.is_set():
-                    await asyncio.wait_for(self.receiver_task, timeout=30.0)
-            except Exception:
-                pass
-            try:
+                if self.receiver_task and drain and not self.cancel_event.is_set():
+                    await asyncio.wait_for(self.receiver_task, timeout=8.0)
+            except TimeoutError:
+                print("Cartesia did not finish streaming audio in time")
+            finally:
+                if self.receiver_task:
+                    self.receiver_task.cancel()
                 await self.ws.close()
-            except Exception:
-                pass
 
 class SpeechTagParser:
     def __init__(self):
         self.is_in_speech = False
+        self.finished = False
         self.parser_buffer = ""
         self.speech_buffer = ""
 
     def process_chunk(self, chunk: str) -> str:
         """Returns completed text ready for synthesis, if any."""
+        if self.finished:
+            return ""
         self.parser_buffer += chunk
         ready_text = ""
 
         if not self.is_in_speech:
-            if "<speech>" in self.parser_buffer:
-                parts = self.parser_buffer.split("<speech>", 1)
-                self.is_in_speech = True
-                self.speech_buffer += parts[1]
-                self.parser_buffer = ""
-        else:
-            if "</speech>" in self.parser_buffer:
-                parts = self.parser_buffer.split("</speech>", 1)
-                self.speech_buffer += parts[0]
-                self.is_in_speech = False
-                self.parser_buffer = ""
-            else:
-                if len(self.parser_buffer) > 10:
-                    to_process = self.parser_buffer[:-10]
-                    self.speech_buffer += to_process
-                    self.parser_buffer = self.parser_buffer[-10:]
+            _, opening, speech = self.parser_buffer.partition("<speech>")
+            if not opening:
+                self.parser_buffer = self.parser_buffer[-7:]
+                return ""
+            self.is_in_speech = True
+            self.parser_buffer = speech
+
+        speech, closing, _ = self.parser_buffer.partition("</speech>")
+        if closing:
+            self.speech_buffer += speech
+            self.finished = True
+            self.parser_buffer = ""
+        elif len(self.parser_buffer) > 8:
+            self.speech_buffer += self.parser_buffer[:-8]
+            self.parser_buffer = self.parser_buffer[-8:]
 
         if len(self.speech_buffer.split(" ")) >= 2:
             words = self.speech_buffer.split(" ")
@@ -263,8 +272,7 @@ async def chat_stream_generator(user_query: str, session_id: str):
     import time
     t0 = time.perf_counter()
 
-    cancel_event = app_state.get_cancel_event(session_id)
-    cancel_event.clear()
+    cancel_event = app_state.start_turn(session_id)
 
     chat_history = app_state.get_session(session_id)
     output_queue = asyncio.Queue()
@@ -275,14 +283,15 @@ async def chat_stream_generator(user_query: str, session_id: str):
     }
 
     async def orchestrate():
+        tts = TTSOrchestrator(session_id, output_queue, cancel_event)
+        speech_connection = asyncio.create_task(tts.connect())
+        drain_audio = False
         try:
             full_response = ""
-            tts = TTSOrchestrator(session_id, output_queue, cancel_event)
-            await tts.connect()
             parser = SpeechTagParser()
             
             try:
-                retrieved = get_closest_matches(user_query=user_query, k=5)
+                retrieved = await asyncio.to_thread(get_closest_matches, user_query=user_query, k=5)
             except Exception as re:
                 print(f"Retriever Error: {re}")
                 retrieved = []
@@ -301,27 +310,53 @@ async def chat_stream_generator(user_query: str, session_id: str):
                 full_response += chunk
                 await output_queue.put(f"data: {json.dumps({'type': 'chunk', 'content': chunk})}\n\n")
 
-                if tts.ws:
-                    ready_text = parser.process_chunk(chunk)
-                    if ready_text:
+                ready_text = parser.process_chunk(chunk)
+                if ready_text:
+                    await speech_connection
+                    if tts.ws:
                         await output_queue.put(f"data: {json.dumps({'type': 'word_mapping', 'seg': sent_seg_idx, 'word': ready_text})}\n\n")
                         await tts.send_text(ready_text, continue_flag=True)
                         sent_seg_idx += 1
 
             timestamps["t_llm_done"] = time.perf_counter()
 
-            if tts.ws:
-                final_text = parser.flush()
+            final_text = parser.flush()
+            if final_text and not cancel_event.is_set():
+                await speech_connection
+            if tts.ws and not cancel_event.is_set():
                 if final_text:
                     await output_queue.put(f"data: {json.dumps({'type': 'word_mapping', 'seg': sent_seg_idx, 'word': final_text})}\n\n")
                 await tts.send_text(final_text, continue_flag=False)
-                await tts.close()
+                drain_audio = bool(full_response)
 
-            app_state.update_session(session_id, f"User: {user_query}\nAvatar: {full_response}\n")
+            if full_response and not cancel_event.is_set():
+                quiz = parse_quiz_turn(full_response)
+                if quiz:
+                    await output_queue.put(f"data: {json.dumps({'type': 'quiz', 'content': quiz.model_dump()})}\n\n")
+                app_state.update_session(session_id, f"User: {user_query}\nAvatar: {full_response}\n")
 
         except Exception as e:
-            await output_queue.put(f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n")
+            message = "The tutor couldn’t reply. Please try again."
+            if isinstance(e, AuthenticationError):
+                message = "Groq rejected the API key. Check GROQ_API_KEY and restart the backend."
+            elif isinstance(e, RateLimitError):
+                message = "Groq is rate limiting requests. Please try again shortly."
+            elif isinstance(e, (APITimeoutError, TimeoutException)):
+                message = "Groq took too long to reply. Please try again."
+            elif isinstance(e, APIConnectionError):
+                message = "The backend couldn’t connect to Groq. Check the connection and API key format."
+            elif isinstance(e, APIStatusError):
+                message = f"Groq rejected the request (HTTP {e.status_code})."
+            status = e.status_code if isinstance(e, APIStatusError) else None
+            print(f"Chat stream failed: {type(e).__name__} (HTTP status: {status})")
+            await output_queue.put(f"data: {json.dumps({'type': 'error', 'content': message, 'message': message})}\n\n")
         finally:
+            speech_connection.cancel()
+            await asyncio.gather(speech_connection, return_exceptions=True)
+            try:
+                await tts.close(drain=drain_audio)
+            except Exception as e:
+                print(f"Cartesia cleanup failed: {type(e).__name__}")
             server_metrics = {
                 "t_first_token": timestamps["t_first_token"] - t0 if timestamps["t_first_token"] else 0,
                 "t_llm_done": timestamps["t_llm_done"] - t0 if timestamps["t_llm_done"] else 0
@@ -329,20 +364,24 @@ async def chat_stream_generator(user_query: str, session_id: str):
             await output_queue.put(f"data: {json.dumps({'type': 'done', 'server_metrics': server_metrics})}\n\n")
             await output_queue.put(None) 
 
-    asyncio.create_task(orchestrate())
-
-    while True:
-        msg = await output_queue.get()
-        if msg is None:
-            break
-        if cancel_event.is_set():
-            try:
-                payload_str = msg[6:].strip()
-                if payload_str and json.loads(payload_str).get('type') == 'audio_chunk':
-                    continue
-            except Exception:
-                pass
-        yield msg
+    orchestrator = asyncio.create_task(orchestrate())
+    try:
+        while True:
+            msg = await output_queue.get()
+            if msg is None:
+                break
+            if cancel_event.is_set():
+                try:
+                    payload_str = msg[6:].strip()
+                    if payload_str and json.loads(payload_str).get('type') == 'audio_chunk':
+                        continue
+                except Exception:
+                    pass
+            yield msg
+    finally:
+        if not orchestrator.done():
+            orchestrator.cancel()
+        await asyncio.gather(orchestrator, return_exceptions=True)
 
 async def process_audio_track(track, get_channel):
     import av
@@ -471,5 +510,6 @@ async def chat_endpoint(req: ChatRequest):
 
 @app.post("/api/clear")
 async def clear_session(req: ChatRequest):
+    app_state.get_cancel_event(req.session_id).set()
     app_state.clear_session(req.session_id)
     return {"status": "cleared"}

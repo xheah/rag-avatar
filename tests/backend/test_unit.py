@@ -224,6 +224,7 @@ class TestGenerateRagResponseV4Stream:
                 yield c
 
         mock_stream = MagicMock()
+        mock_stream.__aenter__.return_value = mock_stream
         mock_stream.__aiter__ = lambda s: _async_iter().__aiter__()
         mock_get_client.return_value.chat.completions.create = AsyncMock(return_value=mock_stream)
 
@@ -249,6 +250,7 @@ class TestGenerateRagResponseV4Stream:
                 yield c
 
         mock_stream = MagicMock()
+        mock_stream.__aenter__.return_value = mock_stream
         mock_stream.__aiter__ = lambda s: _async_iter().__aiter__()
         mock_get_client.return_value.chat.completions.create = AsyncMock(return_value=mock_stream)
 
@@ -270,6 +272,7 @@ class TestGenerateRagResponseV4Stream:
                 yield c
 
         mock_stream = MagicMock()
+        mock_stream.__aenter__.return_value = mock_stream
         mock_stream.__aiter__ = lambda s: _async_iter().__aiter__()
         mock_get_client.return_value.chat.completions.create = AsyncMock(return_value=mock_stream)
 

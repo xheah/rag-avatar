@@ -24,6 +24,14 @@ class StateManager:
             self._cancel_events[session_id] = asyncio.Event()
         return self._cancel_events[session_id]
 
+    def start_turn(self, session_id: str) -> asyncio.Event:
+        previous = self._cancel_events.get(session_id)
+        if previous is not None:
+            previous.set()
+        cancel_event = asyncio.Event()
+        self._cancel_events[session_id] = cancel_event
+        return cancel_event
+
     def add_pc(self, pc):
         self._pcs.add(pc)
 

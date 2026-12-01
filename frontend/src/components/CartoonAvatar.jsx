@@ -248,6 +248,7 @@ const CELL_H = CELL_W * (FRAME_H / FRAME_W);
 // and use a 0.28 multiplier for Y to keep the head properly framed without cutting off the top.
 const X_OFFSET = -36; 
 const Y_OFFSET = (CELL_H - CONTAINER_SIZE) * -0.5;
+const AVATAR_REFERENCE_SIZE = 320;
 
 export function PhotorealisticAvatar({ viseme = 'IDLE', eyeState = 'O', orbState = 'idle' }) {
   const col = MOUTH_COL[viseme] ?? 0;
@@ -269,13 +270,13 @@ export function PhotorealisticAvatar({ viseme = 'IDLE', eyeState = 'O', orbState
   }, []);
 
   return (
-    <div className={`relative w-full h-full rounded-full overflow-hidden shadow-[0_12px_40px_rgba(0,0,0,0.6)] border-4 border-indigo-500/30 transition-transform duration-100 ease-in-out ${transformClass}`}>
+    <div className={`relative w-full h-full rounded-full overflow-hidden [container-type:inline-size] shadow-[0_12px_40px_rgba(0,0,0,0.6)] border-4 border-indigo-500/30 transition-transform duration-100 ease-in-out ${transformClass}`}>
       <div 
         className="absolute inset-0"
         style={{
           backgroundImage: `url('${SPRITESHEET_URL}')`,
-          backgroundSize: `${NUM_COLS * CELL_W}px auto`,
-          backgroundPosition: `${xPos}px ${yPos}px`,
+          backgroundSize: `${NUM_COLS * CELL_W / AVATAR_REFERENCE_SIZE * 100}% auto`,
+          backgroundPosition: `calc(${xPos / AVATAR_REFERENCE_SIZE} * 100cqw) calc(${yPos / AVATAR_REFERENCE_SIZE} * 100cqw)`,
           backgroundRepeat: 'no-repeat',
         }}
       />

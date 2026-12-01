@@ -12,7 +12,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "avatar_rag_db") # Pointing to the root DB folder
 
 # The Groq model to use for all LLM calls.
-GROQ_MODEL = "llama-3.3-70b-versatile"  
+GROQ_MODEL = "openai/gpt-oss-120b"
 
 CARTESIA_VOICE_ID = os.getenv("CARTESIA_VOICE_ID", "5ee9feff-1265-424a-9d7f-8e4d431a12c7")
 SALES_SCENARIOS_COLLECTION = "collection_sales_scenarios"
@@ -47,7 +47,7 @@ def get_async_llm_client():
         apiKey = os.getenv("GROQ_API_KEY")
         if not apiKey:
             raise ValueError("GROQ_API_KEY not found in environment variables")
-        _ASYNC_LLM_CLIENT = AsyncGroq(api_key=apiKey)
+        _ASYNC_LLM_CLIENT = AsyncGroq(api_key=apiKey, timeout=15.0, max_retries=0)
     return _ASYNC_LLM_CLIENT
 
 def get_embedding_model():

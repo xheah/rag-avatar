@@ -1,14 +1,5 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import {
-  Send,
-  Trash2,
-  Loader2,
-  BrainCircuit,
-  Mic,
-  MicOff,
-  Sparkles,
-  Bot
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bot, Mic, MicOff, Send, Trash2 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { ipaToViseme } from './avatarUtils';
@@ -16,509 +7,566 @@ import { useBlinkMachine } from './useBlinkMachine';
 import './App.css';
 
 const SESSION_ID = 'react_user';
+const CHAT_IDLE_TIMEOUT_MS = 25000;
+const AUDIO_SAMPLE_RATE = 44100;
+
+const STATUS = {
+  idle: ['Ready', 'bg-slate-500'],
+  connecting: ['Connecting microphone', 'bg-indigo-400 motion-safe:animate-pulse'],
+  listening: ['Listening', 'bg-indigo-400'],
+  transcribing: ['Transcribing', 'bg-indigo-400 motion-safe:animate-pulse'],
+  preparing: ['Preparing reply', 'bg-amber-400 motion-safe:animate-pulse'],
+  speaking: ['Speaking', 'bg-emerald-400'],
+};
+
+function closeVoiceConnection(connection) {
+  if (!connection) return;
+  clearTimeout(connection.timeout);
+  connection.controller.abort();
+  connection.pc?.close();
+  connection.stream?.getTracks().forEach(track => track.stop());
+  void connection.vad?.destroy().catch(() => {});
+}
+
+function stopReplyAudio(turn) {
+  for (const source of turn.sources) {
+    source.onended = null;
+    source.stop();
+    source.disconnect();
+  }
+  turn.sources.clear();
+}
+
+function schedulePhonemes(turn, timestamps) {
+  if (turn.audioStart === null) {
+    turn.pendingPhonemes.push(timestamps);
+    return;
+  }
+  timestamps.phonemes.forEach((phoneme, index) => {
+    turn.visemes.push({
+      viseme: ipaToViseme(phoneme),
+      time: turn.audioStart + timestamps.start[index],
+    });
+  });
+  turn.visemes.sort((a, b) => a.time - b.time);
+}
+
+function Scenario({ question, current = false }) {
+  return (
+    <section aria-label={current ? 'Current scenario' : 'Scenario'}
+      className="rounded-xl border border-indigo-400/25 bg-indigo-950/70 px-4 py-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+        {current ? 'Current scenario' : 'Scenario'}
+      </h3>
+      <p className="mt-1 break-words text-sm leading-relaxed text-indigo-50">{question}</p>
+    </section>
+  );
+}
+
+function QuizFeedback({ feedback }) {
+  return (
+    <section aria-label="Quiz feedback" className="rounded-xl border border-white/10 bg-slate-800/80 p-4">
+      <div className="flex items-center justify-between gap-4">
+        <h3 className="text-sm font-semibold text-slate-100">Quiz feedback</h3>
+        <span className="rounded-lg bg-indigo-400/15 px-2.5 py-1 font-semibold tabular-nums text-indigo-200">
+          {feedback.score}%
+        </span>
+      </div>
+      <dl className="mt-3 space-y-3 text-sm leading-relaxed">
+        <div>
+          <dt className="font-semibold text-slate-100">What went well</dt>
+          <dd className="text-slate-300">{feedback.strength}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-slate-100">Try next time</dt>
+          <dd className="text-slate-300">{feedback.next_step}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
 
 function App() {
-  // ─── State ────────────────────────────────────────────────────────────────
   const [messages, setMessages] = useState([
-    {
-      role: 'avatar',
-      content: "Welcome back. I am your Sales Tutor. Ready for your next scenario?",
-      thoughts: null,
-    },
+    { role: 'avatar', content: 'Welcome back. I am your Sales Tutor. Ready for your next scenario?' },
   ]);
   const [inputValue, setInputValue] = useState('');
-  const [orbState, setOrbState] = useState('idle');
+  const [voiceState, setVoiceState] = useState('idle');
+  const [voiceError, setVoiceError] = useState('');
+  const [transcript, setTranscript] = useState('');
+  const [replyState, setReplyState] = useState('idle');
   const [activeViseme, setActiveViseme] = useState('IDLE');
-  const [voiceModeActive, setVoiceModeActive] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState('');
   const eyeState = useBlinkMachine();
 
-  // ─── Refs ─────────────────────────────────────────────────────────────────
   const audioContextRef = useRef(null);
-  const nextStartTimeRef = useRef(0);
-  const isSpeakingRef = useRef(false);
-  const pcRef = useRef(null);
-  const dcRef = useRef(null);
-  const transcriptRef = useRef('');
-  const vadRef = useRef(null);
-  const controlWsRef = useRef(null);
-  const voiceModeRef = useRef(false);
-  const visemeQueueRef = useRef([]);
-  const animFrameRef = useRef(null);
-  const segStartTimesRef = useRef({});
-  const lastSegIdxRef = useRef(null);
-  const speakingTimeoutRef = useRef(null);
-  // ─── Barge-in control refs ─────────────────────────────────────────────────
-  const isBusyRef = useRef(false);      // synchronous guard against double-sends
-  const orbStateRef = useRef('idle');   // mirror of orbState for sync reads inside VAD callbacks
-  const streamGenRef = useRef(0);       // incremented per response stream; stale audio chunks are discarded
+  const voiceRef = useRef(null);
+  const activeReply = useRef(null);
+  const nextTurnId = useRef(0);
+  const clearPending = useRef(false);
+  const chatLog = useRef(null);
+  const followChat = useRef(true);
 
-  // Keep orbStateRef in sync so VAD callbacks can read state synchronously
-  useEffect(() => { orbStateRef.current = orbState; }, [orbState]);
+  const status = replyState === 'idle' ? voiceState : replyState;
+  const [statusLabel, statusColor] = STATUS[status];
+  const orbState = status === 'preparing' ? 'thinking' : status;
+  const currentScenario = messages.findLast(message => message.quiz?.scenario);
+  const voiceActive = voiceState !== 'idle';
 
-  // ─── Helper Functions ─────────────────────────────────────────────────────
+  const updateReply = useCallback((turn, changes) => {
+    setMessages(previous => previous.map(message => (
+      message.turnId === turn.id ? { ...message, ...changes } : message
+    )));
+  }, []);
 
-  const interruptAudio = useCallback(() => {
-    if (speakingTimeoutRef.current) clearTimeout(speakingTimeoutRef.current);
-    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-      try { audioContextRef.current.close(); } catch (_) { }
+  const prepareAudio = useCallback(() => {
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        audioContextRef.current = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE });
+      }
+      const context = audioContextRef.current;
+      if (context.state === 'suspended') void context.resume().catch(() => {});
+      return context;
+    } catch {
+      return null;
     }
-    audioContextRef.current = null;
-    nextStartTimeRef.current = 0;
-    isSpeakingRef.current = false;
-    visemeQueueRef.current = [];
-    segStartTimesRef.current = {};
+  }, []);
+
+  const finishReply = useCallback(turn => {
+    if (activeReply.current !== turn) return;
+    activeReply.current = null;
+    setReplyState('idle');
     setActiveViseme('IDLE');
-    setOrbState(prev => (prev === 'speaking' ? 'idle' : prev));
   }, []);
 
-  const stopListening = useCallback(() => {
-    if (pcRef.current) {
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-    dcRef.current = null;
-  }, []);
+  const cancelReply = useCallback(() => {
+    const turn = activeReply.current;
+    if (!turn) return;
+    finishReply(turn);
+    turn.controller.abort();
+    stopReplyAudio(turn);
+    updateReply(turn, {
+      pending: false,
+      notice: turn.streamFinished ? '' : 'Reply canceled.',
+    });
+  }, [finishReply, updateReply]);
 
-  const handleSend = useCallback(async (autoMessage = null) => {
-    const text = typeof autoMessage === 'string' ? autoMessage : inputValue.trim();
-    // Fix #1: use a ref-based guard so the check is always synchronous.
-    // The old orbState check was stale inside async closures.
-    if (!text || isBusyRef.current) return;
-    isBusyRef.current = true;
-    // Fix #5: stamp this stream so stale audio chunks from a cancelled
-    // response can be detected and discarded.
-    const myGen = ++streamGenRef.current;
+  const sendReply = useCallback(async text => {
+    if (!text.trim() || activeReply.current || clearPending.current) return;
+    const turn = {
+      id: ++nextTurnId.current,
+      controller: new AbortController(),
+      audio: prepareAudio(),
+      audioStart: null,
+      audioEnd: 0,
+      sources: new Set(),
+      visemes: [],
+      pendingPhonemes: [],
+      streamFinished: false,
+    };
+    activeReply.current = turn;
+    followChat.current = true;
+    setReplyState('preparing');
+    setMessages(previous => [...previous,
+      { role: 'user', content: text },
+      { role: 'avatar', turnId: turn.id, content: '', pending: true },
+    ]);
 
-    if (!voiceModeRef.current) stopListening();
-
-    setMessages(prev => [...prev, { role: 'user', content: text, thoughts: null }]);
-    setInputValue('');
-    transcriptRef.current = '';
-    setOrbState('thinking');
-
-    visemeQueueRef.current = [];
-    segStartTimesRef.current = {};
-    lastSegIdxRef.current = null;
-
+    let idleTimeout;
+    const resetIdleTimeout = () => {
+      clearTimeout(idleTimeout);
+      idleTimeout = setTimeout(() => turn.controller.abort(), CHAT_IDLE_TIMEOUT_MS);
+    };
+    resetIdleTimeout();
+    let reader;
     try {
       const response = await fetch('/api/chat_stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text, session_id: SESSION_ID }),
+        signal: turn.controller.signal,
       });
-      if (!response.ok) throw new Error('Stream failed');
+      if (!response.ok || !response.body) throw new Error('The tutor is unavailable. Please try again.');
+      if (activeReply.current !== turn) return;
 
-      setMessages(prev => [...prev, { role: 'avatar', content: '', thoughts: null }]);
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let currentRaw = '', isDone = false, eventBuffer = '';
-
-      let audioCtx = audioContextRef.current;
-      if (!audioCtx || audioCtx.state === 'closed') {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
-        audioContextRef.current = audioCtx;
-      }
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      nextStartTimeRef.current = Math.max(nextStartTimeRef.current, audioCtx.currentTime);
-
-      while (!isDone) {
+      reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let raw = '';
+      let content = '';
+      let buffer = '';
+      while (!turn.streamFinished) {
         const { value, done } = await reader.read();
+        if (activeReply.current !== turn) return;
         if (done) break;
-
-        eventBuffer += decoder.decode(value, { stream: true });
-        const events = eventBuffer.split('\n\n');
-        eventBuffer = events.pop();
+        resetIdleTimeout();
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop();
 
         for (const event of events) {
           if (!event.startsWith('data: ')) continue;
+          const payloadText = event.slice(6).trim();
+          if (payloadText === '[DONE]') continue;
+          let payload;
           try {
-            const payloadStr = event.substring(6).trim();
-            if (payloadStr === '[DONE]') continue;
-            const payload = JSON.parse(payloadStr);
+            payload = JSON.parse(payloadText);
+          } catch {
+            continue;
+          }
+          if (payload.type === 'error') {
+            throw new Error(payload.message || 'The tutor couldn’t reply. Please try again.');
+          }
+          if (payload.type === 'chunk') {
+            raw += payload.content;
+            const taggedSpeech = raw.match(/<speech>([\s\S]*?)(?:<\/speech>|$)/i);
+            const plainText = raw.trimStart().startsWith('<') ? '' : raw;
+            content = (taggedSpeech ? taggedSpeech[1].replace(/<(?:\/[a-z]*)?$/i, '') : plainText).trim();
+            updateReply(turn, { content });
+          } else if (payload.type === 'quiz') {
+            updateReply(turn, { quiz: payload.content });
+          } else if (payload.type === 'audio_chunk' && turn.audio?.state === 'running') {
+            try {
+              const bytes = Uint8Array.from(atob(payload.content), character => character.charCodeAt(0));
+              const samples = new Float32Array(bytes.buffer);
+              const audioBuffer = turn.audio.createBuffer(1, samples.length, AUDIO_SAMPLE_RATE);
+              audioBuffer.getChannelData(0).set(samples);
+              const source = turn.audio.createBufferSource();
+              source.buffer = audioBuffer;
+              source.connect(turn.audio.destination);
 
-            if (payload.type === 'chunk') {
-              currentRaw += payload.content;
-              let parsedContent = '', parsedThoughts = null;
-
-              const thoughtMatch = currentRaw.match(/<thought>([\s\S]*?)<\/thought>/i) || currentRaw.match(/<thought>([\s\S]*)$/i);
-              const speechMatch = currentRaw.match(/<speech>([\s\S]*?)<\/speech>/i) || currentRaw.match(/<speech>([\s\S]*)$/i);
-
-              if (thoughtMatch) parsedThoughts = thoughtMatch[1].trim();
-              if (speechMatch) {
-                setOrbState('speaking');
-                parsedContent = speechMatch[1].trim();
-              } else if (!currentRaw.includes('<thought>')) {
-                setOrbState('speaking');
-                parsedContent = currentRaw;
+              const start = Math.max(turn.audioEnd, turn.audio.currentTime);
+              source.onended = () => {
+                turn.sources.delete(source);
+                source.disconnect();
+                if (activeReply.current !== turn || turn.sources.size) return;
+                setActiveViseme('IDLE');
+                if (turn.streamFinished) finishReply(turn);
+                else setReplyState('preparing');
+              };
+              source.start(start);
+              turn.sources.add(source);
+              turn.audioEnd = start + audioBuffer.duration;
+              if (turn.audioStart === null) {
+                turn.audioStart = start;
+                for (const timestamps of turn.pendingPhonemes) schedulePhonemes(turn, timestamps);
+                turn.pendingPhonemes = [];
               }
-
-              setMessages(prev => {
-                const arr = [...prev];
-                const target = arr[arr.length - 1];
-                if (target && target.role === 'avatar') {
-                  arr[arr.length - 1] = { ...target, content: parsedContent, thoughts: parsedThoughts };
-                }
-                return arr;
-              });
-
-            } else if (payload.type === 'audio_chunk') {
-              // Fix #5: discard chunks that belong to a cancelled stream
-              if (streamGenRef.current !== myGen) continue;
-              isSpeakingRef.current = true;
-              const b64 = payload.content;
-              const bin = atob(b64);
-              const bytes = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-              const audioBuf = audioCtx.createBuffer(1, floats.length, 44100);
-              audioBuf.getChannelData(0).set(floats);
-
-              const src = audioCtx.createBufferSource();
-              src.buffer = audioBuf;
-              src.connect(audioCtx.destination);
-              const startTime = Math.max(nextStartTimeRef.current, audioCtx.currentTime);
-              src.start(startTime);
-
-              const seg = payload.seg ?? 0;
-              if (segStartTimesRef.current[seg] === undefined) segStartTimesRef.current[seg] = startTime;
-              lastSegIdxRef.current = seg;
-              nextStartTimeRef.current = startTime + audioBuf.duration;
-
-            } else if (payload.type === 'phoneme_timestamps') {
-              if (streamGenRef.current !== myGen) continue;
-              const { phonemes, start, end } = payload.content;
-              const seg = payload.seg ?? lastSegIdxRef.current ?? 0;
-              const baseTime = segStartTimesRef.current[0] ?? audioCtx.currentTime;
-
-              phonemes.forEach((phoneme, pi) => {
-                const pAbsStart = baseTime + start[pi];
-                const viseme = ipaToViseme(phoneme);
-                visemeQueueRef.current.push({ viseme, absoluteTime: pAbsStart });
-              });
-              visemeQueueRef.current.sort((a, b) => a.absoluteTime - b.absoluteTime);
-
-            } else if (payload.type === 'done') {
-              isDone = true;
+              setReplyState('speaking');
+            } catch (error) {
+              console.error('Audio playback error', error);
             }
-          } catch (e) {
-            console.error('Event parsing error', e);
+          } else if (payload.type === 'phoneme_timestamps') {
+            schedulePhonemes(turn, payload.content);
+          } else if (payload.type === 'done') {
+            turn.streamFinished = true;
+            break;
           }
         }
       }
 
-      if (speakingTimeoutRef.current) clearTimeout(speakingTimeoutRef.current);
-
-      let waitTime = 1000;
-      if (audioContextRef.current) {
-        const remainingTime = nextStartTimeRef.current - audioContextRef.current.currentTime;
-        if (remainingTime > 0) {
-          waitTime = (remainingTime * 1000) + 500; // Add 500ms safety buffer
-        }
+      if (!turn.streamFinished) throw new Error('The reply was interrupted. Please try again.');
+      if (!content) throw new Error('The tutor returned an empty reply. Please try again.');
+      updateReply(turn, {
+        pending: false,
+        notice: turn.audioStart === null ? 'Audio unavailable for this reply.' : '',
+      });
+      if (!turn.sources.size) finishReply(turn);
+      else if (turn.audio.state !== 'running') {
+        stopReplyAudio(turn);
+        updateReply(turn, { notice: 'Audio unavailable for this reply.' });
+        finishReply(turn);
       }
-
-      speakingTimeoutRef.current = setTimeout(() => {
-        isSpeakingRef.current = false;
-        isBusyRef.current = false; // Fix #1: release the lock when audio finishes
-        setOrbState(voiceModeRef.current ? 'listening' : 'idle');
-      }, waitTime);
-
     } catch (error) {
-      console.error('Chat error', error);
-      isSpeakingRef.current = false;
-      isBusyRef.current = false; // Fix #1: release the lock on error
-      setOrbState(voiceModeRef.current ? 'listening' : 'idle');
+      if (activeReply.current !== turn) return;
+      updateReply(turn, {
+        pending: false,
+        error: turn.controller.signal.aborted
+          ? 'The tutor took too long to reply. Please try again.'
+          : error.message,
+      });
+      turn.controller.abort();
+      stopReplyAudio(turn);
+      finishReply(turn);
+    } finally {
+      clearTimeout(idleTimeout);
+      // Release the response after the terminal SSE event or a canceled turn.
+      await reader?.cancel?.().catch(() => {});
     }
-  }, [inputValue, stopListening]); // orbState removed: guard now uses isBusyRef
+  }, [finishReply, prepareAudio, updateReply]);
 
-  const startWebRTC = useCallback(async () => {
-    stopListening();
-    transcriptRef.current = '';
+  const submitText = event => {
+    event.preventDefault();
+    const text = inputValue.trim();
+    if (!text || activeReply.current || clearPending.current) return;
     setInputValue('');
+    void sendReply(text);
+  };
+
+  const stopVoiceMode = useCallback((error = '') => {
+    const connection = voiceRef.current;
+    voiceRef.current = null;
+    closeVoiceConnection(connection);
+    setVoiceState('idle');
+    setTranscript('');
+    setVoiceError(error);
+  }, []);
+
+  const toggleVoiceMode = async () => {
+    if (voiceRef.current) {
+      stopVoiceMode();
+      return;
+    }
+
+    prepareAudio();
+    setVoiceError('');
+    setVoiceState('connecting');
+    const connection = { controller: new AbortController(), transcript: '' };
+    voiceRef.current = connection;
+    const isCurrent = () => voiceRef.current === connection;
+    const connectionError = () => {
+      if (isCurrent()) stopVoiceMode('Voice connection unavailable. Try turning the microphone on again.');
+    };
+
     try {
       const pc = new RTCPeerConnection();
-      pcRef.current = pc;
-      const dc = pc.createDataChannel('chat');
-      dcRef.current = dc;
-      dc.onmessage = (event) => {
-        const received = JSON.parse(event.data);
-        if (received.type === 'Results' && received.channel?.alternatives?.[0]) {
-          const t = received.channel.alternatives[0].transcript;
-          if (t) {
-            if (received.is_final) {
-              transcriptRef.current += (transcriptRef.current ? ' ' : '') + t;
-              setInputValue(transcriptRef.current);
-            } else {
-              setInputValue(transcriptRef.current + (transcriptRef.current ? ' ' : '') + t);
-            }
-          }
-          if (received.speech_final) {
-            const finalStr = transcriptRef.current.trim();
-            if (finalStr.length > 0) {
-              transcriptRef.current = '';
-              // Fix #2: 'turn_start' was sent immediately after 'barge_in', creating a
-              // race where the server cleared cancel_event before the old LLM loop
-              // could check it. The cancel_event is now cleared only inside
-              // chat_stream_generator at the start of the new request.
-              handleSend(finalStr);
-            }
-          }
+      connection.pc = pc;
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed') connectionError();
+      };
+      const channel = pc.createDataChannel('chat');
+      channel.onclose = connectionError;
+      channel.onopen = () => {
+        if (!isCurrent()) return;
+        clearTimeout(connection.timeout);
+        setVoiceState('listening');
+      };
+      channel.onmessage = event => {
+        if (!isCurrent() || clearPending.current) return;
+        const result = JSON.parse(event.data);
+        if (result.type !== 'Results') return;
+        const text = result.channel?.alternatives?.[0]?.transcript?.trim();
+        if (text) {
+          const preview = [connection.transcript, text].filter(Boolean).join(' ');
+          if (result.is_final) connection.transcript = preview;
+          setVoiceState('transcribing');
+          setTranscript(preview);
+        }
+        if (result.speech_final) {
+          const finalText = connection.transcript;
+          connection.transcript = '';
+          setTranscript('');
+          setVoiceState('listening');
+          if (finalText) void sendReply(finalText);
         }
       };
+
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true }
+        audio: { echoCancellation: true, noiseSuppression: true },
       });
-      stream.getTracks().forEach(t => pc.addTrack(t, stream));
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const res = await fetch('/api/offer', {
+      if (!isCurrent()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      connection.stream = stream;
+      stream.getTracks().forEach(track => pc.addTrack(track, stream));
+      connection.timeout = setTimeout(connectionError, 15000);
+
+      const { MicVAD } = await import('@ricky0123/vad-web');
+      if (!isCurrent()) return;
+      const vad = await MicVAD.new({
+        model: 'v5',
+        baseAssetPath: '/',
+        onnxWASMBasePath: '/',
+        getStream: async () => stream,
+        pauseStream: async () => {},
+        startOnLoad: false,
+        positiveSpeechThreshold: 0.8,
+        negativeSpeechThreshold: 0.3,
+        onSpeechStart: () => {
+          if (!isCurrent() || channel.readyState !== 'open') return;
+          cancelReply();
+          setVoiceState('transcribing');
+        },
+        onVADMisfire: () => {
+          if (isCurrent() && !connection.transcript) {
+            setVoiceState('listening');
+            setTranscript('');
+          }
+        },
+      });
+      if (!isCurrent()) {
+        await vad.destroy();
+        return;
+      }
+      connection.vad = vad;
+      await vad.start();
+      if (!isCurrent()) return;
+      await pc.setLocalDescription(await pc.createOffer());
+      const response = await fetch('/api/offer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }),
+        signal: connection.controller.signal,
       });
-      const answer = await res.json();
-      await pc.setRemoteDescription(new RTCSessionDescription(answer));
-    } catch (err) {
-      console.error('WebRTC error', err);
-      stopListening();
+      if (!response.ok) throw new Error('Voice connection failed');
+      const answer = await response.json();
+      if (isCurrent()) await pc.setRemoteDescription(new RTCSessionDescription(answer));
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error.name === 'NotAllowedError') {
+        stopVoiceMode('Microphone access was denied. You can still type a reply.');
+      } else {
+        connectionError();
+      }
     }
-  }, [stopListening, handleSend]);
+  };
 
-  const destroyVAD = useCallback(async () => {
-    if (vadRef.current) {
-      try { vadRef.current.pause(); await vadRef.current.destroy?.(); } catch (_) { }
-      vadRef.current = null;
-    }
-  }, []);
-
-  const initVAD = useCallback(async () => {
-    await destroyVAD();
-    const { MicVAD } = await import('@ricky0123/vad-web');
-
-    // Tell ONNX where to find the WebAssembly files
-    if (window.ort && window.ort.env && window.ort.env.wasm) {
-      window.ort.env.wasm.wasmPaths = '/';
-    }
-
-    const vad = await MicVAD.new({
-      workletURL: '/vad.worklet.bundle.min.js',
-      modelURL: '/silero_vad_v5.onnx',
-      positiveSpeechThreshold: 0.8,
-      negativeSpeechThreshold: 0.3,
-      redemptionFrames: 8,
-      onSpeechStart: () => {
-        if (!voiceModeRef.current) return;
-        // Fix #3: isSpeakingRef can be false at the very start of speech onset
-        // (before the first audio_chunk sets it). Use orbStateRef for a synchronous
-        // read of the current UI state as a broader fallback.
-        const currentState = orbStateRef.current;
-        if (isSpeakingRef.current || currentState === 'speaking' || currentState === 'thinking') {
-          interruptAudio();
-          // Fix #1: release the busy lock so the barge-in can trigger handleSend
-          isBusyRef.current = false;
-          controlWsRef.current?.send(JSON.stringify({ type: 'barge_in' }));
-        }
-        setOrbState('listening');
-        transcriptRef.current = '';
-        setInputValue('');
-      },
-      onSpeechEnd: () => {
-        if (!voiceModeRef.current) return;
-        // Deepgram speech_final handles the true end of turn and sends to LLM.
-      },
-    });
-    vadRef.current = vad;
-    vad.start();
-    setOrbState('listening');
-  }, [destroyVAD, interruptAudio]);
-
-  const toggleVoiceMode = useCallback(async () => {
-    const next = !voiceModeRef.current;
-    voiceModeRef.current = next;
-    setVoiceModeActive(next);
-    if (next) {
-      startWebRTC();
-      await initVAD();
-    } else {
-      await destroyVAD();
-      stopListening();
-      interruptAudio();
-      setOrbState('idle');
-    }
-  }, [startWebRTC, initVAD, destroyVAD, stopListening, interruptAudio]);
-
-  const driveVisemes = useCallback(() => {
-    if (!audioContextRef.current) return;
-    const now = audioContextRef.current.currentTime;
-    
-    // Viseme Sync
-    const queue = visemeQueueRef.current;
-    while (queue.length > 0 && queue[0].absoluteTime <= now) {
-      setActiveViseme(queue.shift().viseme);
-    }
-    if (queue.length === 0 && !isSpeakingRef.current) {
-      setActiveViseme('IDLE');
-    }
-
-    animFrameRef.current = requestAnimationFrame(driveVisemes);
-  }, []);
-
-  // ─── Effects ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    const connect = () => {
-      const ws = new WebSocket(`ws://${location.host}/ws/control?session_id=${SESSION_ID}`);
-      ws.onopen = () => console.log('Control WS Connected');
-      ws.onclose = () => setTimeout(connect, 2000);
-      controlWsRef.current = ws;
+    if (replyState !== 'speaking') return;
+    let animationFrame;
+    const animate = () => {
+      const turn = activeReply.current;
+      if (!turn) return;
+      while (turn.visemes[0]?.time <= turn.audio.currentTime) {
+        setActiveViseme(turn.visemes.shift().viseme);
+      }
+      animationFrame = requestAnimationFrame(animate);
     };
-    connect();
-    return () => controlWsRef.current?.close();
-  }, []);
+    animationFrame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(animationFrame);
+  }, [replyState]);
 
   useEffect(() => {
-    if (orbState === 'speaking') {
-      animFrameRef.current = requestAnimationFrame(driveVisemes);
-    } else {
-      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-      setActiveViseme('IDLE');
-    }
-    return () => cancelAnimationFrame(animFrameRef.current);
-  }, [orbState, driveVisemes]);
+    const log = chatLog.current;
+    if (log && followChat.current) log.scrollTop = log.scrollHeight;
+  }, [messages]);
 
-  useEffect(() => () => { destroyVAD(); }, [destroyVAD]);
+  useEffect(() => () => {
+    const turn = activeReply.current;
+    activeReply.current = null;
+    turn?.controller.abort();
+    if (turn) stopReplyAudio(turn);
+    const connection = voiceRef.current;
+    voiceRef.current = null;
+    closeVoiceConnection(connection);
+    if (audioContextRef.current?.state !== 'closed') void audioContextRef.current?.close();
+    audioContextRef.current = null;
+  }, []);
 
   const handleClear = async () => {
+    if (clearPending.current) return;
+    clearPending.current = true;
+    setClearing(true);
+    setClearError('');
+    cancelReply();
+    if (voiceRef.current) voiceRef.current.transcript = '';
+    setTranscript('');
+    setVoiceState(state => state === 'transcribing' ? 'listening' : state);
     try {
-      await fetch('/api/clear', {
+      const response = await fetch('/api/clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: '', session_id: SESSION_ID }),
       });
-      setMessages([{ role: 'avatar', content: 'Chat history cleared.', thoughts: null }]);
-    } catch (e) { }
+      if (!response.ok) throw new Error('Clear failed');
+      setMessages([{ role: 'avatar', content: 'Chat history cleared.' }]);
+    } catch {
+      setClearError('Chat couldn’t be cleared. Please try again.');
+    } finally {
+      clearPending.current = false;
+      setClearing(false);
+    }
   };
 
-  // ─── Render ───────────────────────────────────────────────────────────────
-  const statusLabel = {
-    idle: 'System Online',
-    listening: 'Listening to you...',
-    thinking: 'Analyzing input...',
-    speaking: 'Avatar Speaking...'
-  }[orbState];
-  
-  const statusColor = {
-    idle: 'bg-indigo-500 shadow-indigo-500/50',
-    listening: 'bg-indigo-400 shadow-indigo-400/80 animate-pulse',
-    thinking: 'bg-rose-500 shadow-rose-500/80 animate-pulse',
-    speaking: 'bg-emerald-500 shadow-emerald-500/80'
-  }[orbState];
-
   return (
-    <div className="min-h-screen bg-[#0a0f1c] bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-900/20 via-[#0a0f1c] to-[#0a0f1c] text-slate-100 font-sans flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-7xl h-[85vh] bg-slate-900/40 backdrop-blur-3xl border border-white/10 rounded-[2.5rem] shadow-[0_0_80px_rgba(79,70,229,0.15)] flex flex-col lg:flex-row overflow-hidden relative">
-        
-        {/* Left: Avatar Panel */}
-        <div className="flex-1 lg:flex-[0.8] border-b lg:border-b-0 lg:border-r border-white/5 relative flex flex-col items-center justify-center p-8 bg-gradient-to-b from-indigo-500/5 to-transparent">
-          <div className="absolute top-8 left-8 flex items-center gap-3">
-            <div className={`w-3 h-3 rounded-full shadow-lg transition-colors duration-300 ${statusColor}`} />
-            <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">{statusLabel}</span>
-          </div>
-
-          <div className="relative w-full max-w-[320px] aspect-square flex items-center justify-center">
-            {/* Ambient glow */}
-            <div className={`absolute inset-0 rounded-full blur-3xl opacity-20 transition-colors duration-1000 ${statusColor}`} />
+    <main className="flex min-h-screen items-center justify-center bg-[#0a0f1c] p-3 font-sans text-slate-100 sm:p-8">
+      <div className="flex h-[calc(100dvh-1.5rem)] min-h-[32rem] w-full max-w-7xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-900/60 shadow-[0_0_80px_rgba(79,70,229,0.15)] sm:h-[85vh] lg:flex-row">
+        <section aria-label="Avatar and microphone" className="flex shrink-0 items-center gap-4 border-b border-white/10 bg-indigo-950/25 p-4 sm:gap-6 lg:w-[38%] lg:flex-col lg:justify-center lg:border-r lg:border-b-0 lg:p-8">
+          <div className="aspect-square w-20 shrink-0 sm:w-28 lg:w-full lg:max-w-[280px]">
             <PhotorealisticAvatar viseme={activeViseme} eyeState={eyeState} orbState={orbState} />
           </div>
-
-          <button
-            onClick={toggleVoiceMode}
-            className={`mt-12 px-8 py-4 rounded-2xl flex items-center gap-3 font-semibold text-sm transition-all duration-300 backdrop-blur-md border ${
-              voiceModeActive 
-                ? 'bg-indigo-500/20 border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/30 shadow-[0_0_30px_rgba(99,102,241,0.2)]' 
-                : 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10 hover:text-slate-200'
-            }`}
-          >
-            {voiceModeActive ? <Mic size={18} /> : <MicOff size={18} />}
-            {voiceModeActive ? 'Voice Mode Active' : 'Enable Voice Mode'}
-          </button>
-        </div>
-
-        {/* Right: Chat Panel */}
-        <div className="flex-[1.2] flex flex-col relative bg-black/20">
-          {/* Chat Header */}
-          <div className="px-8 py-6 border-b border-white/5 flex justify-between items-center bg-white/5 backdrop-blur-sm z-10">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-indigo-500/20 rounded-lg border border-indigo-500/20 text-indigo-400">
-                <Bot size={20} />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-slate-100 leading-tight">Sales Tutor</h2>
-                <p className="text-xs text-slate-400">Interactive Training Session</p>
-              </div>
+          <div className="min-w-0 flex-1 space-y-2 lg:w-full lg:flex-none lg:text-center">
+            <div role="status" className="flex items-center gap-2 text-sm font-semibold text-slate-100 lg:justify-center">
+              <span aria-hidden="true" className={'size-2.5 shrink-0 rounded-full ' + statusColor} />
+              {statusLabel}
             </div>
-            <button onClick={handleClear} className="text-rose-400/70 hover:text-rose-400 transition-colors flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-xl hover:bg-rose-500/10">
-              <Trash2 size={16} />
-              Clear
-            </button>
+            {transcript && (
+              <p aria-label="Live transcript" className="max-h-24 overflow-y-auto break-words rounded-lg bg-white/5 px-3 py-2 text-sm text-slate-200">
+                {transcript}
+              </p>
+            )}
+            {voiceError && <p role="alert" className="text-sm text-rose-300">{voiceError}</p>}
+            <div className="flex flex-wrap gap-2 lg:justify-center">
+              <button type="button" onClick={toggleVoiceMode} aria-pressed={voiceActive}
+                className="inline-flex items-center gap-2 rounded-lg border border-indigo-400/25 bg-indigo-400/10 px-3 py-2 text-sm font-semibold text-indigo-100 hover:bg-indigo-400/20">
+                {voiceActive ? <Mic size={16} aria-hidden="true" /> : <MicOff size={16} aria-hidden="true" />}
+                {voiceActive ? 'Turn mic off' : 'Enable Voice Mode'}
+              </button>
+              {replyState !== 'idle' && (
+                <button type="button" onClick={cancelReply}
+                  className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/10">
+                  {replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'}
+                </button>
+              )}
+            </div>
           </div>
+        </section>
 
-          {/* Chat Messages */}
-          <div className="flex-1 overflow-y-auto p-8 flex flex-col gap-8 scroll-smooth">
-            {messages.map((msg, idx) => (
-              <div key={idx} className={`flex max-w-[85%] flex-col gap-2 ${msg.role === 'user' ? 'self-end' : 'self-start'}`}>
-                {msg.role === 'avatar' && msg.thoughts && (
-                  <div className="bg-black/40 backdrop-blur-md border border-white/5 rounded-2xl p-5 text-sm text-slate-300 font-mono shadow-inner">
-                    <div className="flex items-center gap-2 text-indigo-400 text-xs font-bold uppercase tracking-wider mb-2">
-                      <Sparkles size={14} /> Strategic Analysis
-                    </div>
-                    <div className="opacity-80 leading-relaxed">{msg.thoughts}</div>
+        <section aria-label="Sales Tutor chat" className="flex min-h-0 min-w-0 flex-1 flex-col bg-black/15">
+          <header className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 sm:px-6 sm:py-4">
+            <h1 className="flex items-center gap-2 text-lg font-semibold"><Bot size={19} aria-hidden="true" /> Sales Tutor</h1>
+            <button type="button" onClick={handleClear} disabled={clearing}
+              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-rose-300 hover:bg-rose-500/10 disabled:opacity-50">
+              <Trash2 size={16} aria-hidden="true" /> Clear
+            </button>
+          </header>
+          {currentScenario && (
+            <div className="shrink-0 px-4 pt-3 sm:px-6">
+              <Scenario question={currentScenario.quiz.scenario} current />
+            </div>
+          )}
+
+          <div role="log" aria-label="Chat messages" ref={chatLog}
+            onScroll={({ currentTarget }) => {
+              const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+              followChat.current = scrollHeight - scrollTop - clientHeight < 64;
+            }}
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 sm:px-6">
+            {messages.map((message, index) => (
+              <div key={index} className={'flex max-w-[95%] flex-col gap-2 sm:max-w-[88%] ' + (message.role === 'user' ? 'self-end' : 'self-start')}>
+                {message.quiz?.feedback && <QuizFeedback feedback={message.quiz.feedback} />}
+                {message.quiz?.scenario && message !== currentScenario && <Scenario question={message.quiz.scenario} />}
+                {!message.quiz && (message.content || message.pending) && (
+                  <div className={'break-words rounded-2xl px-4 py-3 text-sm leading-relaxed ' + (message.role === 'user'
+                    ? 'rounded-br-sm bg-indigo-600 text-white'
+                    : 'rounded-bl-sm border border-white/10 bg-white/5 text-slate-100')}>
+                    {message.content ? <div className="prose prose-invert max-w-none"><Markdown>{message.content}</Markdown></div>
+                      : <span aria-hidden="true" className="tracking-widest text-indigo-300 motion-safe:animate-pulse">•••</span>}
                   </div>
                 )}
-                <div className={`p-5 rounded-2xl shadow-lg leading-relaxed text-[15px] ${
-                  msg.role === 'user' 
-                    ? 'bg-indigo-600 text-white rounded-br-sm' 
-                    : 'bg-white/10 border border-white/10 text-slate-200 rounded-bl-sm backdrop-blur-md'
-                }`}>
-                  {msg.content ? (
-                    <div className="prose prose-invert max-w-none prose-p:leading-relaxed prose-pre:bg-black/50 prose-pre:border prose-pre:border-white/10">
-                      <Markdown>{msg.content}</Markdown>
-                    </div>
-                  ) : msg.role === 'avatar' && (
-                    <div className="flex gap-2 items-center py-2 px-1">
-                      <div className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" />
-                      <div className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:0.15s]" />
-                      <div className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce [animation-delay:0.3s]" />
-                    </div>
-                  )}
-                </div>
+                {message.notice && <p className="px-1 text-xs text-slate-400">{message.notice}</p>}
+                {message.error && <p role="alert" className="px-1 text-sm text-rose-300">{message.error}</p>}
               </div>
             ))}
-            <div ref={(el) => el && el.scrollIntoView({ behavior: 'smooth' })} />
           </div>
 
-          {/* Chat Input */}
-          <div className="p-6 bg-gradient-to-t from-black/40 to-transparent">
-            <div className="bg-white/5 border border-white/10 backdrop-blur-xl rounded-2xl p-2 flex items-center shadow-2xl focus-within:bg-white/10 focus-within:border-indigo-500/50 transition-all duration-300">
-              <input
-                type="text"
-                className="flex-1 bg-transparent border-none outline-none text-slate-100 placeholder-slate-500 px-4 py-2 font-light"
-                placeholder="Type your response..."
-                value={inputValue}
-                onChange={e => setInputValue(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleSend()}
-              />
-              <button
-                onClick={() => handleSend()}
-                disabled={!inputValue.trim() || orbState === 'thinking'}
-                className="p-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-lg"
-              >
-                <Send size={18} />
+          <form onSubmit={submitText} className="shrink-0 border-t border-white/10 p-3 sm:px-6 sm:py-4">
+            {clearError && <p role="alert" className="mb-2 text-sm text-rose-300">{clearError}</p>}
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-1.5 focus-within:border-indigo-400/60">
+              <input type="text" aria-label="Your response" placeholder="Type your response..."
+                className="min-w-0 flex-1 px-3 py-2 text-sm outline-none placeholder:text-slate-400"
+                value={inputValue} onChange={event => setInputValue(event.target.value)} />
+              <button type="submit" aria-label="Send response" disabled={!inputValue.trim() || replyState !== 'idle' || clearing}
+                className="rounded-lg bg-indigo-600 p-2.5 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
+                <Send size={18} aria-hidden="true" />
               </button>
             </div>
-          </div>
-        </div>
+          </form>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }
 

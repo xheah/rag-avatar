@@ -1,4 +1,14 @@
+import re
+
+from pydantic import BaseModel, Field, ValidationError
+
 from src.config import get_llm_client, get_async_llm_client, GROQ_MODEL
+
+GROQ_CHAT_OPTIONS = {
+    "model": GROQ_MODEL,
+    "reasoning_effort": "low",
+    "include_reasoning": False,
+}
 
 SYSTEM_PROMPT = """
 You are the voice of a digital avatar representing an AI integration agency. 
@@ -13,7 +23,7 @@ CHAT_SYSTEM_INSTRUCTION = """
     Respond warmly, professionally, and tell them to say 'Start Quiz' whenever they are ready.
 """
 
-RAG_SYSTEM_INSTRUCTION = """
+RAG_TUTOR_INSTRUCTION = """
     You are the voice of a digital avatar representing an expert Senior Sales Director acting as a Tutor.
     Your job is to run a simulation with the user (a Sales Representative under your mentorship).
     The <context> contains the different scenarios that you are to pose to the user by roleplaying as a client. The user will provide a response which you are to then grade.
@@ -30,7 +40,9 @@ RAG_SYSTEM_INSTRUCTION = """
     CRITICAL RULES:
     1. Read the <chat_history> and refer to the <context> to know which scenario they are answering so you use the correct Rubric.
     2. Keep your response conversational and suitable for text-to-speech audio.
+"""
 
+RAG_SYSTEM_INSTRUCTION = RAG_TUTOR_INSTRUCTION + """
     FORMATTING RULES:
     1. Do NOT use bullet points or numbered lists; use full, conversational sentences that flow naturally for an audio avatar.
     2. Ensure there are no special characters or symbols that would look messy on a screen or confuse a text-to-speech engine.
@@ -48,6 +60,42 @@ RAG_SYSTEM_INSTRUCTION = """
     </speech>
     </example>
 """
+
+QUIZ_STREAM_INSTRUCTION = RAG_TUTOR_INSTRUCTION + """
+    For this streaming reply, put the spoken answer in <speech>...</speech>.
+    After </speech>, add one <quiz>...</quiz> block only when you pose a scenario or grade an answer.
+    Inside <quiz>, write a JSON object using these fields:
+    - "scenario": the exact scenario question you ask next in <speech>, or null if you ask none.
+    - "feedback": null if you did not grade an answer. Otherwise, an object with an integer
+      "score" from 0 to 100, a short "strength" describing what the rep did well,
+      and a short "next_step" describing what to do differently.
+    Never include the rubric or an ideal answer for the new scenario. Use null for absent fields.
+    The <speech> block must stand on its own when spoken aloud. Use conversational sentences,
+    and pose scenario questions without a number or a label. Only output <speech> and optional <quiz>.
+"""
+
+
+class QuizFeedback(BaseModel):
+    score: int = Field(ge=0, le=100)
+    strength: str = Field(min_length=1)
+    next_step: str = Field(min_length=1)
+
+
+class QuizTurn(BaseModel):
+    scenario: str | None = Field(default=None, min_length=1)
+    feedback: QuizFeedback | None = None
+
+
+def parse_quiz_turn(response: str) -> QuizTurn | None:
+    match = re.search(r"</speech>\s*<quiz>(.*?)</quiz>\s*$", response, re.DOTALL | re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        quiz = QuizTurn.model_validate_json(match[1])
+    except ValidationError:
+        return None
+    return quiz if quiz.scenario or quiz.feedback else None
+
 
 def generate_augmented_prompt(user_query: str, retrieved_doc: str, retrieved_meta: dict) -> str:
     """Combines the user query with the retrieved context into a final prompt."""
@@ -75,7 +123,7 @@ def adaptive_router(chat_history, latest_user_query):
     
     client = get_llm_client()
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": f"Chat history:\n{chat_history}\n\nLatest query: {latest_user_query}"}
@@ -89,7 +137,7 @@ def adaptive_router(chat_history, latest_user_query):
 def generate_chat_response(user_query, chat_history):
     client = get_llm_client()
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": CHAT_SYSTEM_INSTRUCTION},
             {"role": "user", "content": f"<chat_history>{chat_history}</chat_history>\n\n<question>{user_query}</question>"}
@@ -122,7 +170,7 @@ def generate_rag_response_v4(user_query, retrieved_documents, chat_history=""):
     
     client = get_llm_client()
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": RAG_SYSTEM_INSTRUCTION},
             {"role": "user", "content": user_prompt}
@@ -146,7 +194,7 @@ def generate_rag_response_v4(user_query, retrieved_documents, chat_history=""):
 async def generate_chat_response_stream(user_query, chat_history):
     client = get_async_llm_client()
     stream = await client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": CHAT_SYSTEM_INSTRUCTION},
             {"role": "user", "content": f"<chat_history>{chat_history}</chat_history>\n\n<question>{user_query}</question>"}
@@ -155,10 +203,10 @@ async def generate_chat_response_stream(user_query, chat_history):
         max_tokens=150,
         stream=True
     )
-    async for chunk in stream:
-        token = chunk.choices[0].delta.content
-        if token:
-            yield token
+    async with stream:
+        async for chunk in stream:
+            if chunk.choices and (token := chunk.choices[0].delta.content):
+                yield token
 
 async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_history=""):
     context_str = "\n\n".join([
@@ -181,9 +229,9 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
     """
     client = get_async_llm_client()
     stream = await client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
-            {"role": "system", "content": RAG_SYSTEM_INSTRUCTION},
+            {"role": "system", "content": QUIZ_STREAM_INSTRUCTION},
             {"role": "user", "content": user_prompt}
         ],
         temperature=0.2,
@@ -192,10 +240,10 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
         stop=["User:", "Client:"],
         stream=True
     )
-    async for chunk in stream:
-        token = chunk.choices[0].delta.content
-        if token:
-            yield token
+    async with stream:
+        async for chunk in stream:
+            if chunk.choices and (token := chunk.choices[0].delta.content):
+                yield token
 
 def rewrite_query(chat_history, latest_user_query):
     system_instruction = """
@@ -207,7 +255,7 @@ def rewrite_query(chat_history, latest_user_query):
 
     client = get_llm_client()
     response = client.chat.completions.create(
-        model=GROQ_MODEL,
+        **GROQ_CHAT_OPTIONS,
         messages=[
             {"role": "system", "content": system_instruction},
             {"role": "user", "content": f"Chat History:\n{chat_history}\n\nLatest Query: {latest_user_query}"}

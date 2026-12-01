@@ -13,7 +13,7 @@ trap cleanup SIGINT SIGTERM EXIT
 
 echo "Starting Backend (FastAPI)..."
 # Start uvicorn in the background
-uvicorn src.api:app --reload &
+pass-cli run --env-file .env.pass -- .venv/bin/python -m uvicorn src.api:app --reload --reload-dir src &
 BACKEND_PID=$!
 
 echo "Starting Frontend (React/Vite)..."
