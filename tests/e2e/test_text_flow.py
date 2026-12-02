@@ -16,6 +16,8 @@ Marks
   - @pytest.mark.e2e  — can be excluded from fast CI with -m "not e2e"
 """
 
+import os
+
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -23,23 +25,13 @@ from playwright.sync_api import Page, expect
 pytestmark = [pytest.mark.e2e]
 
 # ── Selectors ────────────────────────────────────────────────────────────────
-INPUT_SEL  = "input[placeholder='Type here...']"
-CLEAR_SEL  = "button:has-text('Clear')"
-VOICE_SEL  = "button:has-text('Voice Mode')"
+INPUT_SEL = "textarea[aria-label='Your response']"
+CLEAR_SEL = "button:has-text('Clear chat')"
+VOICE_SEL = "button:has-text('Turn mic on')"
 
 # ── JS helpers ───────────────────────────────────────────────────────────────
-# IMPORTANT: Tailwind v4 uses utility classes like `bg-white/10` with a
-# literal slash.  The slash is INVALID in CSS class selectors (.bg-white/10
-# throws a SyntaxError from querySelectorAll) even after escaping through the
-# Python → JS string pipeline.  We use an attribute *substring* selector
-# [class*="bg-white/10"] which has no escaping requirement and is equally
-# precise for locating avatar message bubbles.
-_AVATAR_BUBBLE_SEL = '[class*="bg-white/10"]'
-_USER_BUBBLE_SEL   = '.bg-indigo-600'
-
-_AVATAR_BUBBLES_COUNT_JS = f'() => document.querySelectorAll(\'{_AVATAR_BUBBLE_SEL}\').length'
-_USER_BUBBLES_COUNT_JS   = f'() => document.querySelectorAll(\'{_USER_BUBBLE_SEL}\').length'
-_STATUS_ONLINE_JS        = '() => document.body.textContent.includes("Online")'
+_TUTOR_MESSAGE_SEL = '.chat-log .message-row:not(.message-row--user) .message-body'
+_USER_MESSAGE_SEL = '.chat-log .message-row--user'
 _INPUT_EMPTY_JS          = f'() => (document.querySelector("{INPUT_SEL}") || {{}}).value === ""'
 
 
@@ -51,15 +43,9 @@ def type_and_send(page: Page, text: str) -> None:
     page.keyboard.press("Enter")
 
 
-def wait_for_online(page: Page, timeout: int = 90_000) -> None:
-    """
-    Wait until orbState returns to 'idle' (status label 'Online').
-
-    This is the definitive signal that isBusyRef has been released — it fires
-    inside the speakingTimeout callback *after* audio has finished playing.
-    Using a generous timeout because Cartesia TTS can take 10-30 s.
-    """
-    page.wait_for_function(_STATUS_ONLINE_JS, timeout=timeout)
+def wait_for_ready(page: Page, timeout: int = 90_000) -> None:
+    """Wait until the reply and any audio playback finish."""
+    expect(page.get_by_role("status")).to_have_text("Ready", timeout=timeout)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -72,7 +58,7 @@ class TestPageLoad:
         assert text_page.title() != ""
 
     def test_welcome_message_is_visible(self, text_page: Page):
-        expect(text_page.get_by_text("Welcome back")).to_be_visible(timeout=8_000)
+        expect(text_page.get_by_role("button", name="Start quiz")).to_be_visible(timeout=8_000)
 
     def test_text_input_is_present_and_editable(self, text_page: Page):
         inp = text_page.locator(INPUT_SEL)
@@ -84,6 +70,13 @@ class TestPageLoad:
 
     def test_voice_mode_button_is_present(self, text_page: Page):
         expect(text_page.locator(VOICE_SEL)).to_be_visible(timeout=5_000)
+
+    def test_mobile_composer_fits_on_both_pages(self, text_page: Page):
+        text_page.set_viewport_size({"width": 320, "height": 568})
+        expect(text_page.get_by_role("textbox", name="Your response")).to_be_in_viewport(ratio=1)
+        text_page.goto(os.getenv("BACKEND_URL", "http://127.0.0.1:8000"))
+        expect(text_page.get_by_role("textbox", name="Your response")).to_be_in_viewport(ratio=1)
+        expect(text_page.get_by_role("button", name="Send")).to_be_in_viewport(ratio=1)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -100,17 +93,12 @@ class TestTextSendAndResponse:
         )
 
     def test_avatar_reply_appears_after_send(self, text_page: Page):
-        """
-        The avatar must produce at least one non-empty reply bubble.
-        Uses [class*="bg-white/10"] (attribute substring) to avoid the CSS
-        selector SyntaxError caused by the literal slash in Tailwind's opacity
-        utility class.
-        """
+        """The tutor must add a reply to the transcript."""
         type_and_send(text_page, "What is SPIN selling?")
         text_page.wait_for_function(
             f"""() => {{
-                const bubbles = document.querySelectorAll('{_AVATAR_BUBBLE_SEL}');
-                if (bubbles.length < 2) return false;
+                const bubbles = document.querySelectorAll('{_TUTOR_MESSAGE_SEL}');
+                if (!bubbles.length) return false;
                 return bubbles[bubbles.length - 1].textContent.trim().length > 5;
             }}""",
             timeout=30_000,
@@ -120,13 +108,9 @@ class TestTextSendAndResponse:
         type_and_send(text_page, "Testing input clearing")
         text_page.wait_for_function(_INPUT_EMPTY_JS, timeout=5_000)
 
-    def test_status_changes_to_analyzing_after_send(self, text_page: Page):
-        """
-        'Analyzing…' is set synchronously inside handleSend so it appears
-        immediately after the request is dispatched.
-        """
+    def test_status_shows_preparation_after_send(self, text_page: Page):
         type_and_send(text_page, "Short answer question")
-        expect(text_page.get_by_text("Analyzing…")).to_be_visible(timeout=10_000)
+        expect(text_page.get_by_role("status")).to_have_text("Preparing reply", timeout=10_000)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -165,15 +149,7 @@ class TestSessionClear:
 class TestSSEStreamIntegrity:
 
     def test_multiple_turns_accumulate(self, text_page: Page):
-        """
-        Two sequential messages must each produce a user bubble (bg-indigo-600)
-        and an avatar reply bubble.
-
-        Previous failure: the second type_and_send was rejected because
-        isBusyRef was still true while audio played.  Fix: call wait_for_online()
-        between turns — this polls for the 'Online' status label which is set
-        only when the speaking-timeout fires (isBusyRef released, audio done).
-        """
+        """The transcript retains both messages across two turns."""
         # ── First turn ──────────────────────────────────────────────────────
         type_and_send(text_page, "First turn question")
         expect(text_page.get_by_text("First turn question")).to_be_visible(
@@ -181,23 +157,21 @@ class TestSSEStreamIntegrity:
         )
         text_page.wait_for_function(
             f"""() => {{
-                const b = document.querySelectorAll('{_AVATAR_BUBBLE_SEL}');
-                return b.length >= 2 && b[b.length-1].textContent.trim().length > 5;
+                const b = document.querySelectorAll('{_TUTOR_MESSAGE_SEL}');
+                return b.length >= 1 && b[b.length-1].textContent.trim().length > 5;
             }}""",
             timeout=30_000,
         )
 
-        # CRITICAL: wait for audio to finish and isBusyRef to be released
-        wait_for_online(text_page, timeout=90_000)
+        wait_for_ready(text_page)
 
         # ── Second turn ──────────────────────────────────────────────────────
         type_and_send(text_page, "Second turn question")
         expect(text_page.get_by_text("Second turn question")).to_be_visible(
             timeout=10_000
         )
-        # Two user bubbles (bg-indigo-600) must be present
         text_page.wait_for_function(
-            f"() => document.querySelectorAll('{_USER_BUBBLE_SEL}').length >= 2",
+            f"() => document.querySelectorAll('{_USER_MESSAGE_SEL}').length >= 2",
             timeout=30_000,
         )
 
@@ -209,8 +183,8 @@ class TestSSEStreamIntegrity:
         type_and_send(text_page, "Error-free turn")
         text_page.wait_for_function(
             f"""() => {{
-                const b = document.querySelectorAll('{_AVATAR_BUBBLE_SEL}');
-                return b.length >= 2 && b[b.length-1].textContent.trim().length > 5;
+                const b = document.querySelectorAll('{_TUTOR_MESSAGE_SEL}');
+                return b.length >= 1 && b[b.length-1].textContent.trim().length > 5;
             }}""",
             timeout=30_000,
         )

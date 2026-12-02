@@ -17,6 +17,7 @@
  *   6. Message accumulation – messages array grows correctly
  */
 
+import { Buffer } from 'node:buffer';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
@@ -59,14 +60,7 @@ vi.mock('react-markdown', () => ({
 // 4. Avatar components — lightweight stubs
 vi.mock('../components/CartoonAvatar', () => ({
   CartoonAvatar: () => <div data-testid="cartoon-avatar" />,
-  PhotorealisticAvatar: ({ viseme, eyeState, orbState }) => (
-    <div data-testid="photo-avatar" data-viseme={viseme} data-eye={eyeState} data-orb={orbState} />
-  ),
-}));
-
-// 4b. Blink state machine — return constant 'O' (eyes open) to avoid timers in tests
-vi.mock('../useBlinkMachine', () => ({
-  useBlinkMachine: () => 'O',
+  PhotorealisticAvatar: ({ viseme }) => <div data-testid="photo-avatar" data-viseme={viseme} />,
 }));
 
 // 5. Browser APIs unavailable in jsdom
@@ -88,7 +82,7 @@ class FakeAudioContext {
     };
   }
   createBufferSource() {
-    const source = { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() };
+    const source = { context: this, buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() };
     audioSources.push(source);
     return source;
   }
@@ -203,6 +197,7 @@ async function importApp() {
 
 beforeEach(() => {
   audioSources.length = 0;
+  localStorage.removeItem('sales-tutor-theme');
   if (typeof Element !== 'undefined') {
     Element.prototype.scrollIntoView = () => {};
   }
@@ -236,11 +231,24 @@ describe('App — rendering', () => {
     await act(async () => { render(<App />); });
   });
 
-  it('shows the initial avatar welcome message', async () => {
+  it('starts with an empty transcript and keeps the quiz action outside it', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    expect(screen.getByText(/Welcome back/i)).toBeInTheDocument();
+    expect(screen.getByRole('log', { name: 'Chat messages' })).toBeEmptyDOMElement();
+    expect(screen.getByRole('button', { name: 'Start quiz' })).toBeInTheDocument();
+  });
+
+  it('toggles dark mode and remembers the selection on remount', async () => {
+    const App = await importApp();
+    const { unmount } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
+    unmount();
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Light mode' }));
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light');
   });
 
   it('renders the text input field', async () => {
@@ -363,7 +371,7 @@ describe('App — SSE event handling', () => {
     expect(screen.getByText('The next reply.')).toBeInTheDocument();
   });
 
-  it('shows the active scenario and the score and feedback from a quiz event', async () => {
+  it('shows the spoken quiz reply without adding a second message from quiz metadata', async () => {
     setupFetch([
       { type: 'chunk', content: '<speech>Score: 75%. How would you handle a discount request?</speech>' },
       { type: 'quiz', content: {
@@ -375,10 +383,38 @@ describe('App — SSE event handling', () => {
     render(<App />);
 
     await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'I would ask about the budget.');
-    expect(screen.getByRole('region', { name: 'Current scenario' })).toHaveTextContent('How would you handle a discount request?');
-    expect(screen.getByRole('region', { name: 'Quiz feedback' })).toHaveTextContent('75%');
-    expect(screen.getByText('You acknowledged the budget.')).toBeInTheDocument();
-    expect(screen.getByText('Ask how they measure value.')).toBeInTheDocument();
+    const log = screen.getByRole('log', { name: 'Chat messages' });
+    expect(Array.from(log.children, message => message.textContent)).toEqual([
+      'I would ask about the budget.',
+      'Score: 75%. How would you handle a discount request?',
+    ]);
+    expect(screen.queryByText('You acknowledged the budget.')).not.toBeInTheDocument();
+  });
+
+  it('moves the mouth with audio outside the available phoneme timings', async () => {
+    const samples = new Float32Array(44100 / 2);
+    samples.fill(0.2, 0, 44100 / 4);
+    setupFetch([
+      { type: 'chunk', content: '<speech>Thanks.</speech>' },
+      { type: 'phoneme_timestamps', content: { phonemes: ['θ'], start: [0.12], end: [0.2] } },
+      { type: 'audio_chunk', content: Buffer.from(samples.buffer).toString('base64') },
+    ]);
+    const App = await importApp();
+    render(<App />);
+
+    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Hello');
+    const avatar = screen.getByTestId('photo-avatar');
+    const { context } = audioSources.at(-1);
+    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'AH'));
+
+    context.currentTime = 0.15;
+    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'TH'));
+
+    context.currentTime = 0.22;
+    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'AH'));
+
+    context.currentTime = 0.4;
+    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'IDLE'));
   });
 
   it('shows live transcription, submits speech, and lets another utterance interrupt audio', async () => {
@@ -390,7 +426,7 @@ describe('App — SSE event handling', () => {
     const { MicVAD } = await import('@ricky0123/vad-web');
     render(<App />);
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enable Voice Mode' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic on' })); });
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith('/api/offer', expect.anything()));
     expect(screen.getByRole('status')).toHaveTextContent('Connecting microphone');
     const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
@@ -510,7 +546,7 @@ describe('App — session clear', () => {
     expect(clearCalls.length).toBe(1);
   });
 
-  it('resets the chat to the cleared message after clear', async () => {
+  it('empties the log and shows the clear confirmation outside it', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
@@ -526,6 +562,7 @@ describe('App — session clear', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Chat history cleared/i)).toBeInTheDocument();
+      expect(screen.getByRole('log', { name: 'Chat messages' })).toBeEmptyDOMElement();
     });
   });
 });
@@ -535,16 +572,6 @@ describe('App — session clear', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('App — message accumulation', () => {
-  it('starts with exactly the welcome message in the DOM', async () => {
-    setupFetch();
-    const App = await importApp();
-    await act(async () => { render(<App />); });
-
-    expect(screen.getByText(/Welcome back/i)).toBeInTheDocument();
-    // Must NOT show a user bubble before any send
-    expect(screen.queryByText('My test question')).not.toBeInTheDocument();
-  });
-
   it('adds a user message bubble after send', async () => {
     setupFetch();
     const App = await importApp();

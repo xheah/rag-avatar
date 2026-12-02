@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Mic, MicOff, Send, Trash2 } from 'lucide-react';
+import { Mic, MicOff } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
-import { ipaToViseme } from './avatarUtils';
-import { useBlinkMachine } from './useBlinkMachine';
-import './App.css';
+import { audioToViseme, ipaToArticulation, ipaToViseme } from './avatarUtils';
+import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
-const SESSION_ID = 'react_user';
 const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
 
 const STATUS = {
-  idle: ['Ready', 'bg-slate-500'],
-  connecting: ['Connecting microphone', 'bg-indigo-400 motion-safe:animate-pulse'],
-  listening: ['Listening', 'bg-indigo-400'],
-  transcribing: ['Transcribing', 'bg-indigo-400 motion-safe:animate-pulse'],
-  preparing: ['Preparing reply', 'bg-amber-400 motion-safe:animate-pulse'],
-  speaking: ['Speaking', 'bg-emerald-400'],
+  idle: 'Ready',
+  connecting: 'Connecting microphone',
+  listening: 'Listening',
+  transcribing: 'Transcribing',
+  preparing: 'Preparing reply',
+  speaking: 'Speaking',
 };
 
 function closeVoiceConnection(connection) {
@@ -38,58 +36,53 @@ function stopReplyAudio(turn) {
 }
 
 function schedulePhonemes(turn, timestamps) {
-  if (turn.audioStart === null) {
-    turn.pendingPhonemes.push(timestamps);
-    return;
-  }
+  if (!Array.isArray(timestamps?.phonemes) || !Array.isArray(timestamps.start)) return;
+
   timestamps.phonemes.forEach((phoneme, index) => {
+    const start = timestamps.start[index];
+    if (typeof phoneme !== 'string' || !Number.isFinite(start) || start < 0) return;
+    const end = timestamps.end?.[index] ?? timestamps.start[index + 1];
+    const viseme = ipaToViseme(phoneme, null);
     turn.visemes.push({
-      viseme: ipaToViseme(phoneme),
-      time: turn.audioStart + timestamps.start[index],
+      viseme, shape: ipaToArticulation(phoneme, viseme),
+      start,
+      end: Number.isFinite(end) && end > start ? end : start + 0.12,
     });
   });
-  turn.visemes.sort((a, b) => a.time - b.time);
+  turn.visemes.sort((a, b) => a.start - b.start);
 }
 
-function Scenario({ question, current = false }) {
-  return (
-    <section aria-label={current ? 'Current scenario' : 'Scenario'}
-      className="rounded-xl border border-indigo-400/25 bg-indigo-950/70 px-4 py-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-        {current ? 'Current scenario' : 'Scenario'}
-      </h3>
-      <p className="mt-1 break-words text-sm leading-relaxed text-indigo-50">{question}</p>
-    </section>
-  );
-}
+function currentViseme(turn, articulation) {
+  articulation.shape = null;
+  articulation.upcoming = null;
+  articulation.anticipation = 0;
+  const now = turn.audio.currentTime;
+  while (turn.audioChunks[0]?.end <= now) turn.audioChunks.shift();
+  const chunk = turn.audioChunks[0];
+  if (!chunk || now < chunk.start) return 'IDLE';
 
-function QuizFeedback({ feedback }) {
-  return (
-    <section aria-label="Quiz feedback" className="rounded-xl border border-white/10 bg-slate-800/80 p-4">
-      <div className="flex items-center justify-between gap-4">
-        <h3 className="text-sm font-semibold text-slate-100">Quiz feedback</h3>
-        <span className="rounded-lg bg-indigo-400/15 px-2.5 py-1 font-semibold tabular-nums text-indigo-200">
-          {feedback.score}%
-        </span>
-      </div>
-      <dl className="mt-3 space-y-3 text-sm leading-relaxed">
-        <div>
-          <dt className="font-semibold text-slate-100">What went well</dt>
-          <dd className="text-slate-300">{feedback.strength}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-slate-100">Try next time</dt>
-          <dd className="text-slate-300">{feedback.next_step}</dd>
-        </div>
-      </dl>
-    </section>
-  );
+  // Phoneme timestamps follow the audio stream, while playback may pause waiting for a chunk.
+  const offset = now - chunk.start;
+  const speechTime = chunk.mediaStart + offset;
+  while (turn.visemes[0]?.end <= speechTime || turn.visemes[1]?.start <= speechTime) {
+    turn.visemes.shift();
+  }
+  const pose = turn.visemes[0];
+  const current = pose?.start <= speechTime ? pose : null;
+  const next = current ? turn.visemes[1] : pose;
+  const untilNext = next ? next.start - speechTime : Infinity;
+  if (next?.shape && untilNext >= 0 && untilNext < 0.067) {
+    articulation.upcoming = next.shape;
+    articulation.anticipation = (1 - untilNext / 0.067) * 0.48;
+  }
+  articulation.shape = current?.shape ?? null;
+  return current?.viseme ?? current?.shape ?? audioToViseme(chunk.samples, offset, AUDIO_SAMPLE_RATE);
 }
 
 function App() {
-  const [messages, setMessages] = useState([
-    { role: 'avatar', content: 'Welcome back. I am your Sales Tutor. Ready for your next scenario?' },
-  ]);
+  const [sessionId] = useState(() => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
+  const [messages, setMessages] = useState([]);
+  const [theme, setTheme] = useState(readTheme);
   const [inputValue, setInputValue] = useState('');
   const [voiceState, setVoiceState] = useState('idle');
   const [voiceError, setVoiceError] = useState('');
@@ -97,8 +90,8 @@ function App() {
   const [replyState, setReplyState] = useState('idle');
   const [activeViseme, setActiveViseme] = useState('IDLE');
   const [clearing, setClearing] = useState(false);
-  const [clearError, setClearError] = useState('');
-  const eyeState = useBlinkMachine();
+  const [chatFeedback, setChatFeedback] = useState(null);
+  const articulation = useRef({ shape: null, upcoming: null, anticipation: 0 });
 
   const audioContextRef = useRef(null);
   const voiceRef = useRef(null);
@@ -106,13 +99,19 @@ function App() {
   const nextTurnId = useRef(0);
   const clearPending = useRef(false);
   const chatLog = useRef(null);
+  const composerInput = useRef(null);
   const followChat = useRef(true);
 
   const status = replyState === 'idle' ? voiceState : replyState;
-  const [statusLabel, statusColor] = STATUS[status];
-  const orbState = status === 'preparing' ? 'thinking' : status;
-  const currentScenario = messages.findLast(message => message.quiz?.scenario);
   const voiceActive = voiceState !== 'idle';
+
+  useEffect(() => { applyTheme(theme); }, [theme]);
+
+  const toggleTheme = () => {
+    const next = otherTheme(theme);
+    applyTheme(next, true);
+    setTheme(next);
+  };
 
   const updateReply = useCallback((turn, changes) => {
     setMessages(previous => previous.map(message => (
@@ -147,11 +146,8 @@ function App() {
     finishReply(turn);
     turn.controller.abort();
     stopReplyAudio(turn);
-    updateReply(turn, {
-      pending: false,
-      notice: turn.streamFinished ? '' : 'Reply canceled.',
-    });
-  }, [finishReply, updateReply]);
+    if (!turn.streamFinished) setChatFeedback({ message: 'Reply canceled.' });
+  }, [finishReply]);
 
   const sendReply = useCallback(async text => {
     if (!text.trim() || activeReply.current || clearPending.current) return;
@@ -159,19 +155,21 @@ function App() {
       id: ++nextTurnId.current,
       controller: new AbortController(),
       audio: prepareAudio(),
-      audioStart: null,
       audioEnd: 0,
+      mediaDuration: 0,
       sources: new Set(),
+      audioChunks: [],
       visemes: [],
-      pendingPhonemes: [],
       streamFinished: false,
     };
     activeReply.current = turn;
+    articulation.current = { shape: null, upcoming: null, anticipation: 0 };
     followChat.current = true;
+    setChatFeedback(null);
     setReplyState('preparing');
     setMessages(previous => [...previous,
       { role: 'user', content: text },
-      { role: 'avatar', turnId: turn.id, content: '', pending: true },
+      { role: 'avatar', turnId: turn.id, content: '' },
     ]);
 
     let idleTimeout;
@@ -185,7 +183,7 @@ function App() {
       const response = await fetch('/api/chat_stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, session_id: SESSION_ID }),
+        body: JSON.stringify({ message: text, session_id: sessionId }),
         signal: turn.controller.signal,
       });
       if (!response.ok || !response.body) throw new Error('The tutor is unavailable. Please try again.');
@@ -224,8 +222,6 @@ function App() {
             const plainText = raw.trimStart().startsWith('<') ? '' : raw;
             content = (taggedSpeech ? taggedSpeech[1].replace(/<(?:\/[a-z]*)?$/i, '') : plainText).trim();
             updateReply(turn, { content });
-          } else if (payload.type === 'quiz') {
-            updateReply(turn, { quiz: payload.content });
           } else if (payload.type === 'audio_chunk' && turn.audio?.state === 'running') {
             try {
               const bytes = Uint8Array.from(atob(payload.content), character => character.charCodeAt(0));
@@ -248,11 +244,8 @@ function App() {
               source.start(start);
               turn.sources.add(source);
               turn.audioEnd = start + audioBuffer.duration;
-              if (turn.audioStart === null) {
-                turn.audioStart = start;
-                for (const timestamps of turn.pendingPhonemes) schedulePhonemes(turn, timestamps);
-                turn.pendingPhonemes = [];
-              }
+              turn.audioChunks.push({ start, end: turn.audioEnd, mediaStart: turn.mediaDuration, samples });
+              turn.mediaDuration += audioBuffer.duration;
               setReplyState('speaking');
             } catch (error) {
               console.error('Audio playback error', error);
@@ -268,21 +261,18 @@ function App() {
 
       if (!turn.streamFinished) throw new Error('The reply was interrupted. Please try again.');
       if (!content) throw new Error('The tutor returned an empty reply. Please try again.');
-      updateReply(turn, {
-        pending: false,
-        notice: turn.audioStart === null ? 'Audio unavailable for this reply.' : '',
-      });
+      if (!turn.mediaDuration) setChatFeedback({ message: 'Audio unavailable for this reply.' });
       if (!turn.sources.size) finishReply(turn);
       else if (turn.audio.state !== 'running') {
         stopReplyAudio(turn);
-        updateReply(turn, { notice: 'Audio unavailable for this reply.' });
+        setChatFeedback({ message: 'Audio unavailable for this reply.' });
         finishReply(turn);
       }
     } catch (error) {
       if (activeReply.current !== turn) return;
-      updateReply(turn, {
-        pending: false,
-        error: turn.controller.signal.aborted
+      setChatFeedback({
+        error: true,
+        message: turn.controller.signal.aborted
           ? 'The tutor took too long to reply. Please try again.'
           : error.message,
       });
@@ -294,7 +284,7 @@ function App() {
       // Release the response after the terminal SSE event or a canceled turn.
       await reader?.cancel?.().catch(() => {});
     }
-  }, [finishReply, prepareAudio, updateReply]);
+  }, [finishReply, prepareAudio, sessionId, updateReply]);
 
   const submitText = event => {
     event.preventDefault();
@@ -302,6 +292,7 @@ function App() {
     if (!text || activeReply.current || clearPending.current) return;
     setInputValue('');
     void sendReply(text);
+    composerInput.current?.focus({ preventScroll: true });
   };
 
   const stopVoiceMode = useCallback((error = '') => {
@@ -426,11 +417,14 @@ function App() {
   useEffect(() => {
     if (replyState !== 'speaking') return;
     let animationFrame;
+    let lastViseme = 'IDLE';
     const animate = () => {
       const turn = activeReply.current;
       if (!turn) return;
-      while (turn.visemes[0]?.time <= turn.audio.currentTime) {
-        setActiveViseme(turn.visemes.shift().viseme);
+      const viseme = currentViseme(turn, articulation.current);
+      if (lastViseme !== viseme) {
+        setActiveViseme(viseme);
+        lastViseme = viseme;
       }
       animationFrame = requestAnimationFrame(animate);
     };
@@ -459,8 +453,8 @@ function App() {
     if (clearPending.current) return;
     clearPending.current = true;
     setClearing(true);
-    setClearError('');
     cancelReply();
+    setChatFeedback(null);
     if (voiceRef.current) voiceRef.current.transcript = '';
     setTranscript('');
     setVoiceState(state => state === 'transcribing' ? 'listening' : state);
@@ -468,12 +462,14 @@ function App() {
       const response = await fetch('/api/clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: '', session_id: SESSION_ID }),
+        body: JSON.stringify({ message: '', session_id: sessionId }),
       });
       if (!response.ok) throw new Error('Clear failed');
-      setMessages([{ role: 'avatar', content: 'Chat history cleared.' }]);
+      setMessages([]);
+      setChatFeedback({ message: 'Chat history cleared.' });
+      composerInput.current?.focus({ preventScroll: true });
     } catch {
-      setClearError('Chat couldn’t be cleared. Please try again.');
+      setChatFeedback({ message: 'Chat couldn’t be cleared. Please try again.', error: true });
     } finally {
       clearPending.current = false;
       setClearing(false);
@@ -481,92 +477,94 @@ function App() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#0a0f1c] p-3 font-sans text-slate-100 sm:p-8">
-      <div className="flex h-[calc(100dvh-1.5rem)] min-h-[32rem] w-full max-w-7xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-900/60 shadow-[0_0_80px_rgba(79,70,229,0.15)] sm:h-[85vh] lg:flex-row">
-        <section aria-label="Avatar and microphone" className="flex shrink-0 items-center gap-4 border-b border-white/10 bg-indigo-950/25 p-4 sm:gap-6 lg:w-[38%] lg:flex-col lg:justify-center lg:border-r lg:border-b-0 lg:p-8">
-          <div className="aspect-square w-20 shrink-0 sm:w-28 lg:w-full lg:max-w-[280px]">
-            <PhotorealisticAvatar viseme={activeViseme} eyeState={eyeState} orbState={orbState} />
+    <div className="session">
+      <header className="session-header">
+        <h1>Sales Tutor</h1>
+        <div className="session-actions">
+          {!messages.length && (
+            <button type="button" className="button button--quiet" disabled={clearing || replyState !== 'idle'}
+              onClick={() => {
+                void sendReply('Start quiz');
+                composerInput.current?.focus({ preventScroll: true });
+              }}>
+              Start quiz
+            </button>
+          )}
+          <button type="button" onClick={toggleTheme} className="button button--quiet">{themeAction(theme)}</button>
+          <button type="button" onClick={handleClear} disabled={clearing} className="button button--quiet">
+            {clearing ? 'Clearing…' : 'Clear chat'}
+          </button>
+        </div>
+      </header>
+
+      <main className="session-body">
+        <section aria-label="Voice controls" className="voice-panel">
+          <div className="portrait" aria-hidden="true">
+            <PhotorealisticAvatar viseme={activeViseme} speaking={replyState === 'speaking'} articulation={articulation} />
           </div>
-          <div className="min-w-0 flex-1 space-y-2 lg:w-full lg:flex-none lg:text-center">
-            <div role="status" className="flex items-center gap-2 text-sm font-semibold text-slate-100 lg:justify-center">
-              <span aria-hidden="true" className={'size-2.5 shrink-0 rounded-full ' + statusColor} />
-              {statusLabel}
-            </div>
-            {transcript && (
-              <p aria-label="Live transcript" className="max-h-24 overflow-y-auto break-words rounded-lg bg-white/5 px-3 py-2 text-sm text-slate-200">
-                {transcript}
-              </p>
-            )}
-            {voiceError && <p role="alert" className="text-sm text-rose-300">{voiceError}</p>}
-            <div className="flex flex-wrap gap-2 lg:justify-center">
-              <button type="button" onClick={toggleVoiceMode} aria-pressed={voiceActive}
-                className="inline-flex items-center gap-2 rounded-lg border border-indigo-400/25 bg-indigo-400/10 px-3 py-2 text-sm font-semibold text-indigo-100 hover:bg-indigo-400/20">
-                {voiceActive ? <Mic size={16} aria-hidden="true" /> : <MicOff size={16} aria-hidden="true" />}
-                {voiceActive ? 'Turn mic off' : 'Enable Voice Mode'}
+          <div className="voice-info">
+            <p role="status" className="status" data-state={status}>{STATUS[status]}</p>
+            <div className="voice-actions">
+              <button type="button" onClick={toggleVoiceMode} className="button">
+                {voiceActive ? <Mic size={16} strokeWidth={1.75} aria-hidden="true" /> : <MicOff size={16} strokeWidth={1.75} aria-hidden="true" />}
+                {voiceActive ? 'Turn mic off' : 'Turn mic on'}
               </button>
               {replyState !== 'idle' && (
-                <button type="button" onClick={cancelReply}
-                  className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-white/10">
+                <button type="button" onClick={() => {
+                  cancelReply();
+                  composerInput.current?.focus({ preventScroll: true });
+                }} className="button button--quiet">
                   {replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'}
                 </button>
               )}
             </div>
           </div>
+          {transcript && <div role="region" aria-label="Live transcript" className="live-transcript">{transcript}</div>}
+          {voiceError && <p role="alert" className="error">{voiceError}</p>}
         </section>
 
-        <section aria-label="Sales Tutor chat" className="flex min-h-0 min-w-0 flex-1 flex-col bg-black/15">
-          <header className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 sm:px-6 sm:py-4">
-            <h1 className="flex items-center gap-2 text-lg font-semibold"><Bot size={19} aria-hidden="true" /> Sales Tutor</h1>
-            <button type="button" onClick={handleClear} disabled={clearing}
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-rose-300 hover:bg-rose-500/10 disabled:opacity-50">
-              <Trash2 size={16} aria-hidden="true" /> Clear
-            </button>
-          </header>
-          {currentScenario && (
-            <div className="shrink-0 px-4 pt-3 sm:px-6">
-              <Scenario question={currentScenario.quiz.scenario} current />
-            </div>
-          )}
-
-          <div role="log" aria-label="Chat messages" ref={chatLog}
+        <section aria-label="Sales Tutor chat" className="chat">
+          <div role="log" aria-label="Chat messages" className="chat-log" ref={chatLog} tabIndex={0}
             onScroll={({ currentTarget }) => {
               const { scrollTop, scrollHeight, clientHeight } = currentTarget;
               followChat.current = scrollHeight - scrollTop - clientHeight < 64;
-            }}
-            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 sm:px-6">
-            {messages.map((message, index) => (
-              <div key={index} className={'flex max-w-[95%] flex-col gap-2 sm:max-w-[88%] ' + (message.role === 'user' ? 'self-end' : 'self-start')}>
-                {message.quiz?.feedback && <QuizFeedback feedback={message.quiz.feedback} />}
-                {message.quiz?.scenario && message !== currentScenario && <Scenario question={message.quiz.scenario} />}
-                {!message.quiz && (message.content || message.pending) && (
-                  <div className={'break-words rounded-2xl px-4 py-3 text-sm leading-relaxed ' + (message.role === 'user'
-                    ? 'rounded-br-sm bg-indigo-600 text-white'
-                    : 'rounded-bl-sm border border-white/10 bg-white/5 text-slate-100')}>
-                    {message.content ? <div className="prose prose-invert max-w-none"><Markdown>{message.content}</Markdown></div>
-                      : <span aria-hidden="true" className="tracking-widest text-indigo-300 motion-safe:animate-pulse">•••</span>}
+            }}>
+            {messages.map((message, index) => {
+              if (!message.content) return null;
+              const isUser = message.role === 'user';
+              return (
+                <article key={index} aria-label={isUser ? 'You' : 'Tutor'}
+                  className={isUser ? 'message-row message-row--user' : 'message-row'}>
+                  <div className="message-body">
+                    {isUser
+                      ? <p className="message-copy message-copy--plain">{message.content}</p>
+                      : <div className="message-copy"><Markdown>{message.content}</Markdown></div>}
                   </div>
-                )}
-                {message.notice && <p className="px-1 text-xs text-slate-400">{message.notice}</p>}
-                {message.error && <p role="alert" className="px-1 text-sm text-rose-300">{message.error}</p>}
-              </div>
-            ))}
+                </article>
+              );
+            })}
           </div>
 
-          <form onSubmit={submitText} className="shrink-0 border-t border-white/10 p-3 sm:px-6 sm:py-4">
-            {clearError && <p role="alert" className="mb-2 text-sm text-rose-300">{clearError}</p>}
-            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-1.5 focus-within:border-indigo-400/60">
-              <input type="text" aria-label="Your response" placeholder="Type your response..."
-                className="min-w-0 flex-1 px-3 py-2 text-sm outline-none placeholder:text-slate-400"
-                value={inputValue} onChange={event => setInputValue(event.target.value)} />
-              <button type="submit" aria-label="Send response" disabled={!inputValue.trim() || replyState !== 'idle' || clearing}
-                className="rounded-lg bg-indigo-600 p-2.5 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50">
-                <Send size={18} aria-hidden="true" />
+          <form onSubmit={submitText} className="composer">
+            {chatFeedback && (
+              <p role={chatFeedback.error ? 'alert' : undefined} aria-live={chatFeedback.error ? undefined : 'polite'}
+                className={chatFeedback.error ? 'error' : 'notice'}>{chatFeedback.message}</p>
+            )}
+            <div className="composer-controls">
+              <textarea rows={1} ref={composerInput} aria-label="Your response" placeholder="Type your response..."
+                value={inputValue} onChange={event => setInputValue(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submitText(event);
+                }} />
+              <button type="submit" aria-label="Send response" className="button button--primary"
+                disabled={!inputValue.trim() || replyState !== 'idle' || clearing}>
+                Send
               </button>
             </div>
           </form>
         </section>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
 

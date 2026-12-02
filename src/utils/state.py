@@ -1,9 +1,18 @@
 import asyncio
+from dataclasses import dataclass
 from typing import Dict, Set
+
+
+@dataclass(frozen=True)
+class QuizProgress:
+    asked_ids: tuple[str, ...]
+    active_id: str | None
+
 
 class StateManager:
     def __init__(self):
         self._sessions: Dict[str, str] = {}
+        self._quizzes: Dict[str, QuizProgress] = {}
         self._cancel_events: Dict[str, asyncio.Event] = {}
         self._pcs: Set = set()
 
@@ -18,6 +27,16 @@ class StateManager:
 
     def clear_session(self, session_id: str):
         self._sessions[session_id] = ""
+        self._quizzes.pop(session_id, None)
+
+    def get_quiz_progress(self, session_id: str) -> QuizProgress | None:
+        return self._quizzes.get(session_id)
+
+    def set_quiz_progress(self, session_id: str, progress: QuizProgress | None):
+        if progress is not None:
+            self._quizzes[session_id] = progress
+        else:
+            self._quizzes.pop(session_id, None)
 
     def get_cancel_event(self, session_id: str) -> asyncio.Event:
         if session_id not in self._cancel_events:

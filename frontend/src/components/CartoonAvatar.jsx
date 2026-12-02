@@ -62,7 +62,7 @@ export function CartoonAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
   // Sovereign Animation States
   const eyeSquint = isSpeaking ? 0.9 : 1;
   const browDip = isThinking ? 5 : 0;
-  const pupilGlow = isThinking ? '#6366f1' : '#1e3a8a'; // Subtle shift during "processing"
+  const pupilColor = '#375346';
 
   return (
     <svg
@@ -70,7 +70,6 @@ export function CartoonAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
       width="240"
       height="288"
       xmlns="http://www.w3.org/2000/svg"
-      className="drop-shadow-[0_20px_50px_rgba(0,0,0,0.4)] transition-all duration-500"
     >
       <defs>
         {/* The Sovereign Strategist Gradients */}
@@ -133,14 +132,14 @@ export function CartoonAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
       />
 
       {/* Intelligent Eyes */}
-      <g style={{ transition: 'all 0.3s ease-out' }}>
+      <g>
         <ellipse cx="68" cy="110" rx="15" ry={12 * eyeSquint} fill="url(#eyeGrad)" />
-        <circle cx="68" cy="110" r="7" fill={pupilGlow} />
+        <circle cx="68" cy="110" r="7" fill={pupilColor} />
         <circle cx="68" cy="110" r="3" fill="#000" />
         <circle cx="72" cy="106" r="2" fill="#fff" opacity="0.8" /> {/* spec highlight */}
 
         <ellipse cx="132" cy="110" rx="15" ry={12 * eyeSquint} fill="url(#eyeGrad)" />
-        <circle cx="132" cy="110" r="7" fill={pupilGlow} />
+        <circle cx="132" cy="110" r="7" fill={pupilColor} />
         <circle cx="132" cy="110" r="3" fill="#000" />
         <circle cx="136" cy="106" r="2" fill="#fff" opacity="0.8" />
       </g>
@@ -152,7 +151,7 @@ export function CartoonAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
       />
 
       {/* ── Dynamic Lip-Sync Mouth ───────────────────────────── */}
-      <g style={{ transition: 'all 80ms cubic-bezier(0.3, 0, 0.1, 1)' }}>
+      <g>
         {/* Mouth cavity (shadow interior) */}
         {vm.open && (
           <path
@@ -179,107 +178,19 @@ export function CartoonAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
 
 // Phase 2A Realistic Avatar 
 // Renders the specific PNG frame based on the active viseme
-export function LifelikeAvatar({ viseme = 'IDLE', orbState = 'idle' }) {
+export function LifelikeAvatar({ viseme = 'IDLE' }) {
   // Ensure the viseme maps correctly to the files generated
   const frameSrc = `/avatar/avatar-${viseme}.png`;
 
-  // Scale pulse animation when speaking
-  const transformClass = orbState === 'speaking' ? 'scale-[1.01]' : 'scale-100';
-
   return (
-    <div className={`relative w-[256px] h-[340px] rounded-full overflow-hidden shadow-[0_8px_32px_rgba(0,0,0,0.5)] border-4 border-indigo-500/20 transition-transform duration-100 ease-in-out ${transformClass}`}>
+    <div className="avatar-frame avatar-frame--photo">
       <img 
         src={frameSrc} 
         alt={`Avatar viseme: ${viseme}`}
-        className="absolute top-[-50px] w-full h-[512px] object-cover transition-opacity duration-75"
+        className="avatar-frame__photo"
       />
     </div>
   );
 }
 
-// Phase 3 — Frame-Based Avatar with Blink State Machine
-// Uses a 9-column × 4-row WebP sprite sheet.
-//   Columns = mouth shapes (driven by TTS visemes)
-//   Rows    = eye states   (driven by useBlinkMachine)
-// By shifting backgroundPosition in 2D, the browser instantly swaps both
-// the mouth and eye state without any decoding overhead.
-
-import { useEffect } from 'react';
-
-/** Mouth column mapping — 9 viseme IDs → column index (0-8). */
-const MOUTH_COL = {
-  IDLE: 0,
-  MBPV: 1,
-  AH:   2,
-  EE:   3,
-  TSN:  4,
-  OO:   5,
-  TH:   6,
-  SH:   7,
-  FV:   8,
-};
-
-/** Eye row mapping — 4 eye states → row index (0-3). */
-const EYE_ROW = {
-  O:  0,  // Open
-  HA: 1,  // Half-Opened
-  HC: 2,  // Half-Closed
-  C:  3,  // Closed
-};
-
-const NUM_COLS = 9;
-const NUM_ROWS = 4;
-const SPRITESHEET_URL = '/nathan_avatar_spritesheet.webp';
-
-// Source frame dimensions — used to compute correct aspect ratio
-const FRAME_W = 1080;
-const FRAME_H = 1920;
-const CONTAINER_SIZE = 480;
-
-// Zoom factor to crop into the face, making it larger and removing dead space
-const ZOOM = 0.5;
-
-// Each cell's rendered dimensions when scaled
-const CELL_W = CONTAINER_SIZE * ZOOM;
-const CELL_H = CELL_W * (FRAME_H / FRAME_W);
-
-// Calculate exact offsets to center the face within the cropped viewport
-// We shift the image left (positive X_OFFSET) to center the avatar, 
-// and use a 0.28 multiplier for Y to keep the head properly framed without cutting off the top.
-const X_OFFSET = -36; 
-const Y_OFFSET = (CELL_H - CONTAINER_SIZE) * -0.5;
-const AVATAR_REFERENCE_SIZE = 320;
-
-export function PhotorealisticAvatar({ viseme = 'IDLE', eyeState = 'O', orbState = 'idle' }) {
-  const col = MOUTH_COL[viseme] ?? 0;
-  const row = EYE_ROW[eyeState] ?? 0;
-
-  // Pixel-based positioning:
-  //   x: slide to the correct column, plus crop offset
-  //   y: slide to the correct row, plus crop offset
-  const xPos = -(col * CELL_W + X_OFFSET);
-  const yPos = -(row * CELL_H + Y_OFFSET);
-
-  // Scale pulse animation when speaking to give slight life breathing
-  const transformClass = orbState === 'speaking' ? 'scale-[1.01]' : 'scale-100';
-
-  // Preload the sprite sheet on mount to prevent flicker on first blink
-  useEffect(() => {
-    const img = new Image();
-    img.src = SPRITESHEET_URL;
-  }, []);
-
-  return (
-    <div className={`relative w-full h-full rounded-full overflow-hidden [container-type:inline-size] shadow-[0_12px_40px_rgba(0,0,0,0.6)] border-4 border-indigo-500/30 transition-transform duration-100 ease-in-out ${transformClass}`}>
-      <div 
-        className="absolute inset-0"
-        style={{
-          backgroundImage: `url('${SPRITESHEET_URL}')`,
-          backgroundSize: `${NUM_COLS * CELL_W / AVATAR_REFERENCE_SIZE * 100}% auto`,
-          backgroundPosition: `calc(${xPos / AVATAR_REFERENCE_SIZE} * 100cqw) calc(${yPos / AVATAR_REFERENCE_SIZE} * 100cqw)`,
-          backgroundRepeat: 'no-repeat',
-        }}
-      />
-    </div>
-  );
-}
+export { NathanAvatar as PhotorealisticAvatar } from './NathanAvatar';

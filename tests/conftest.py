@@ -126,7 +126,7 @@ def fake_ws_connect(url: str, **kwargs) -> _FakeConnectAwaitable:
 # Fake LLM stream (used by the live-server fixture in Layer 3)
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _fake_rag_stream(user_query, retrieved_documents, chat_history=""):
+async def _fake_rag_stream(user_query, retrieved_documents, chat_history="", active_scenario=None):
     """
     Replaces generate_rag_response_v4_stream for the live server.
     Immediately yields a minimal tagged response without any network calls.

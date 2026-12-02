@@ -1,4 +1,5 @@
 import re
+from html import escape
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -62,16 +63,24 @@ RAG_SYSTEM_INSTRUCTION = RAG_TUTOR_INSTRUCTION + """
 """
 
 QUIZ_STREAM_INSTRUCTION = RAG_TUTOR_INSTRUCTION + """
+    If the user says Start quiz, pose a scenario. If <active_scenario> is provided,
+    the user is answering that question. Grade their response even if it is short,
+    off-topic or rude. Give a score of 0 when the response makes no useful attempt
+    at the rubric, explain one concrete improvement, and continue the quiz.
+    If the user explicitly asks to stop the quiz, acknowledge it and return a
+    quiz block with both fields set to null.
     For this streaming reply, put the spoken answer in <speech>...</speech>.
-    After </speech>, add one <quiz>...</quiz> block only when you pose a scenario or grade an answer.
+    After </speech>, add one <quiz>...</quiz> block when you pose a scenario, grade an answer,
+    or end the quiz.
     Inside <quiz>, write a JSON object using these fields:
     - "scenario": the exact scenario question you ask next in <speech>, or null if you ask none.
     - "feedback": null if you did not grade an answer. Otherwise, an object with an integer
       "score" from 0 to 100, a short "strength" describing what the rep did well,
       and a short "next_step" describing what to do differently.
     Never include the rubric or an ideal answer for the new scenario. Use null for absent fields.
-    The <speech> block must stand on its own when spoken aloud. Use conversational sentences,
-    and pose scenario questions without a number or a label. Only output <speech> and optional <quiz>.
+    When grading, say the score and the actionable feedback inside <speech> as well.
+    Use conversational sentences and pose scenario questions without a number or a label.
+    Only output <speech> and optional <quiz>.
 """
 
 
@@ -86,15 +95,26 @@ class QuizTurn(BaseModel):
     feedback: QuizFeedback | None = None
 
 
+QUIZ_GRADING_INSTRUCTION = """
+    Grade the student's answer against the rubric in the supplied scenario only.
+    Give a percentage score, credit any useful points, and explain one specific improvement.
+    If the answer makes no useful attempt at the rubric, score it 0 percent and give constructive feedback.
+    Put the score and one or two concise sentences of coaching in <speech>...</speech>.
+    End the spoken reply after the coaching. The application asks the next question.
+    After </speech>, include <quiz> with a JSON object in this format (replace the sample values):
+    {"scenario":null,"feedback":{"score":70,"strength":"What worked.","next_step":"What to improve."}}
+    Close the block with </quiz>.
+"""
+
+
 def parse_quiz_turn(response: str) -> QuizTurn | None:
-    match = re.search(r"</speech>\s*<quiz>(.*?)</quiz>\s*$", response, re.DOTALL | re.IGNORECASE)
+    match = re.search(r"</speech>\s*<quiz>(.*?)(?:</quiz>\s*)?$", response, re.DOTALL | re.IGNORECASE)
     if not match:
         return None
     try:
-        quiz = QuizTurn.model_validate_json(match[1])
+        return QuizTurn.model_validate_json(match[1])
     except ValidationError:
         return None
-    return quiz if quiz.scenario or quiz.feedback else None
 
 
 def generate_augmented_prompt(user_query: str, retrieved_doc: str, retrieved_meta: dict) -> str:
@@ -208,12 +228,13 @@ async def generate_chat_response_stream(user_query, chat_history):
             if chunk.choices and (token := chunk.choices[0].delta.content):
                 yield token
 
-async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_history=""):
+async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_history="", active_scenario=None):
     context_str = "\n\n".join([
         f"[Sales Scenario {i+1}]:\n{doc['document']}" 
         for i, doc in enumerate(retrieved_documents)
     ])
     
+    scenario_context = f"<active_scenario>{escape(active_scenario)}</active_scenario>" if active_scenario else ""
     user_prompt = f"""
     <chat_history>
     {chat_history}
@@ -222,7 +243,9 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
     <context>
     {context_str}
     </context>
-    
+
+    {scenario_context}
+
     <student_input>
     {user_query}
     </student_input>
@@ -231,7 +254,7 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
     stream = await client.chat.completions.create(
         **GROQ_CHAT_OPTIONS,
         messages=[
-            {"role": "system", "content": QUIZ_STREAM_INSTRUCTION},
+            {"role": "system", "content": QUIZ_GRADING_INSTRUCTION if active_scenario else QUIZ_STREAM_INSTRUCTION},
             {"role": "user", "content": user_prompt}
         ],
         temperature=0.2,

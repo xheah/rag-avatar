@@ -2,6 +2,9 @@ import sys
 import os
 import json
 import asyncio
+import re
+from contextlib import aclosing
+from dataclasses import dataclass
 import websockets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.staticfiles import StaticFiles
@@ -16,12 +19,12 @@ from aiortc.contrib.media import MediaRelay
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.config import get_embedding_model, CARTESIA_VOICE_ID
-from src.utils.state import app_state
+from src.utils.state import QuizProgress, app_state
 from src.vectorstore.retriever import get_closest_matches
-from src.vectorstore.database_creation import initialize_database
+from src.vectorstore.database_creation import initialize_database, load_sales_scenarios
 from src.llm.prompts import (
     adaptive_router, generate_chat_response, generate_rag_response_v4, rewrite_query,
-    generate_chat_response_stream, generate_rag_response_v4_stream, parse_quiz_turn
+    generate_chat_response_stream, generate_rag_response_v4_stream, parse_quiz_turn, QuizTurn
 )
 
 app = FastAPI(title="RAG Avatar API")
@@ -268,6 +271,77 @@ class SpeechTagParser:
             final_text += self.parser_buffer
         return final_text
 
+
+@dataclass(frozen=True)
+class QuizReply:
+    progress: QuizProgress | None
+    text: str
+    question: str | None = None
+    rubric_document: dict | None = None
+
+
+def scenario_question(scenario: dict) -> str:
+    return scenario["document"].partition("Rubric/Key Points:")[0].removeprefix("Question:").strip()
+
+
+def plan_quiz_reply(user_query: str, session_id: str) -> QuizReply | None:
+    command = user_query.strip().rstrip(".!?").casefold().replace("’", "'")
+    starts = bool(re.fullmatch(r"(?:(?:please|let's) )?start (?:(?:a|the) )?(?:sales )?quiz", command))
+    skips = bool(re.search(
+        r"^(?:please )?(?:skip(?: this (?:scenario|question))?|(?:the )?next (?:scenario|question))$"
+        r"|^(?:can|could|would|will) you (?:give|ask|show)\b.*\bnext (?:scenario|question)\b"
+        r"|\bsupposed to (?:give|ask|show)\b.*\bnext (?:scenario|question)\b", command,
+    ))
+    previous = app_state.get_quiz_progress(session_id)
+    if previous and command in {"stop", "stop quiz", "end quiz", "quit quiz"}:
+        return QuizReply(None, "Quiz stopped. Say Start quiz to begin again.")
+    if not (starts or skips or (previous and previous.active_id)):
+        return None
+
+    scenarios = {row["id"]: row for row in load_sales_scenarios()}
+    asked = () if starts or previous is None else previous.asked_ids
+    next_id = next((scenario_id for scenario_id in scenarios if scenario_id not in asked), None)
+    rubric = scenarios.get(previous.active_id) if previous and not (starts or skips) else None
+    if next_id is None:
+        return QuizReply(QuizProgress(asked, None), "You’ve completed the quiz. Say Start quiz to practise again.", rubric_document=rubric)
+
+    question = scenario_question(scenarios[next_id])
+    introduction = "First scenario" if not asked else "Next scenario"
+    text = f"{introduction}: {question} How would you respond?"
+    return QuizReply(QuizProgress((*asked, next_id), next_id), text, question, rubric)
+
+
+async def stream_quiz_reply(user_query: str, plan: QuizReply):
+    opening = "<speech>"
+    feedback = None
+    coaching_tail = ""
+    if plan.rubric_document:
+        question = scenario_question(plan.rubric_document)
+        parser = SpeechTagParser()
+        raw = ""
+        async with aclosing(generate_rag_response_v4_stream(
+            user_query=user_query, retrieved_documents=[plan.rubric_document], active_scenario=question,
+        )) as grading:
+            async for chunk in grading:
+                raw += chunk
+                if ready := parser.process_chunk(chunk):
+                    yield opening + ready
+                    opening = ""
+
+        metadata = parse_quiz_turn(raw)
+        feedback = metadata.feedback if metadata else None
+        if parser.is_in_speech:
+            coaching_tail = parser.flush().rstrip()
+        elif raw.strip() and not raw.lstrip().startswith("<"):
+            coaching_tail = raw.strip()
+        if opening and not coaching_tail:
+            coaching_tail = "I couldn’t grade that answer."
+
+    separator = "\n\n" if plan.rubric_document else ""
+    yield f"{opening}{coaching_tail}{separator}{plan.text}</speech>"
+    yield f"<quiz>{QuizTurn(scenario=plan.question, feedback=feedback).model_dump_json()}</quiz>"
+
+
 async def chat_stream_generator(user_query: str, session_id: str):
     import time
     t0 = time.perf_counter()
@@ -289,34 +363,39 @@ async def chat_stream_generator(user_query: str, session_id: str):
         try:
             full_response = ""
             parser = SpeechTagParser()
-            
-            try:
-                retrieved = await asyncio.to_thread(get_closest_matches, user_query=user_query, k=5)
-            except Exception as re:
-                print(f"Retriever Error: {re}")
-                retrieved = []
-            
-            llm_stream = generate_rag_response_v4_stream(user_query=user_query, retrieved_documents=retrieved, chat_history=chat_history)
+            quiz_plan = plan_quiz_reply(user_query, session_id)
+            if quiz_plan:
+                llm_stream = stream_quiz_reply(user_query, quiz_plan)
+            else:
+                try:
+                    retrieved = await asyncio.to_thread(get_closest_matches, user_query=user_query, k=5)
+                except Exception as error:
+                    print(f"Retriever Error: {error}")
+                    retrieved = []
+                llm_stream = generate_rag_response_v4_stream(
+                    user_query=user_query, retrieved_documents=retrieved, chat_history=chat_history,
+                )
             
             sent_seg_idx = 0
             
-            async for chunk in llm_stream:
-                if cancel_event.is_set():
-                    print(f"[CANCELLED] LLM stream aborted for session={session_id}")
-                    break
-                if timestamps["t_first_token"] is None:
-                    timestamps["t_first_token"] = time.perf_counter()
-                
-                full_response += chunk
-                await output_queue.put(f"data: {json.dumps({'type': 'chunk', 'content': chunk})}\n\n")
+            async with aclosing(llm_stream):
+                async for chunk in llm_stream:
+                    if cancel_event.is_set():
+                        print(f"[CANCELLED] LLM stream aborted for session={session_id}")
+                        break
+                    if timestamps["t_first_token"] is None:
+                        timestamps["t_first_token"] = time.perf_counter()
 
-                ready_text = parser.process_chunk(chunk)
-                if ready_text:
-                    await speech_connection
-                    if tts.ws:
-                        await output_queue.put(f"data: {json.dumps({'type': 'word_mapping', 'seg': sent_seg_idx, 'word': ready_text})}\n\n")
-                        await tts.send_text(ready_text, continue_flag=True)
-                        sent_seg_idx += 1
+                    full_response += chunk
+                    await output_queue.put(f"data: {json.dumps({'type': 'chunk', 'content': chunk})}\n\n")
+
+                    ready_text = parser.process_chunk(chunk)
+                    if ready_text:
+                        await speech_connection
+                        if tts.ws:
+                            await output_queue.put(f"data: {json.dumps({'type': 'word_mapping', 'seg': sent_seg_idx, 'word': ready_text})}\n\n")
+                            await tts.send_text(ready_text, continue_flag=True)
+                            sent_seg_idx += 1
 
             timestamps["t_llm_done"] = time.perf_counter()
 
@@ -331,7 +410,9 @@ async def chat_stream_generator(user_query: str, session_id: str):
 
             if full_response and not cancel_event.is_set():
                 quiz = parse_quiz_turn(full_response)
-                if quiz:
+                if quiz_plan:
+                    app_state.set_quiz_progress(session_id, quiz_plan.progress)
+                if quiz and (quiz.scenario or quiz.feedback):
                     await output_queue.put(f"data: {json.dumps({'type': 'quiz', 'content': quiz.model_dump()})}\n\n")
                 app_state.update_session(session_id, f"User: {user_query}\nAvatar: {full_response}\n")
 

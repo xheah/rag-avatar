@@ -263,6 +263,52 @@ class TestChatEndpoint:
 class TestChatStreamEndpoint:
 
     @pytest.mark.asyncio
+    async def test_quiz_advances_even_when_the_model_returns_only_feedback(self, async_client):
+        grading_calls = []
+        catalog = [
+            {"id": "price", "document": "Question: It costs too much. Rubric/Key Points: Acknowledge the price."},
+            {"id": "budget", "document": "Question: We have no budget. Rubric/Key Points: Ask about timing."},
+            {"id": "manager", "document": "Question: I need to ask my manager. Rubric/Key Points: Offer to help."},
+        ]
+
+        async def quiz_stream(**kwargs):
+            grading_calls.append(kwargs)
+            yield "<speech>Score: 0%. Acknowledge the objection first.</speech>"
+
+        with (
+            patch("src.api.load_sales_scenarios", return_value=catalog),
+            patch("src.api.generate_rag_response_v4_stream", new=quiz_stream),
+            patch("src.api.get_closest_matches", return_value=[]),
+            patch("src.api.TTSOrchestrator.connect", autospec=True, side_effect=lambda tts: setattr(tts, "ws", True)),
+            patch("src.api.TTSOrchestrator.send_text", new_callable=AsyncMock) as synthesize,
+            patch("src.api.TTSOrchestrator.close", new_callable=AsyncMock),
+        ):
+            session = {"session_id": "pending-quiz-test"}
+
+            async def turn(message):
+                synthesize.reset_mock()
+                response = await async_client.post("/api/chat_stream", json={**session, "message": message})
+                events = await _collect_sse_payloads(response)
+                raw = "".join(event["content"] for event in events if event["type"] == "chunk")
+                spoken = raw.split("</speech>", 1)[0].removeprefix("<speech>")
+                assert "".join(call.args[0] for call in synthesize.await_args_list) == spoken
+                return spoken
+
+            assert "It costs too much." in await turn("Start quiz")
+            graded = await turn("Decide for yourself.")
+            assert "Score: 0%." in graded
+            assert "Next scenario: We have no budget." in graded
+            assert "I need to ask my manager." in await turn("aren't you supposed to give me the next scenario now")
+            assert "completed the quiz" in await turn("I can join the call with your manager.")
+            await async_client.post("/api/clear", json={**session, "message": ""})
+            assert "It costs too much." in await turn("Start quiz")
+
+        assert [call["active_scenario"] for call in grading_calls] == [
+            "It costs too much.", "I need to ask my manager.",
+        ]
+        assert [call["retrieved_documents"] for call in grading_calls] == [[catalog[0]], [catalog[2]]]
+
+    @pytest.mark.asyncio
     async def test_quiz_metadata_is_emitted_separately_from_spoken_text(self, async_client):
         async def quiz_stream(**_):
             yield '<speech>Ask about budget. What is the timeline?</speech><qui'

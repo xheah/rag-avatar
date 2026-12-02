@@ -6,6 +6,12 @@ import json
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.config import get_db_client, get_embedding_model
 
+def load_sales_scenarios():
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    data_path = os.path.join(base_dir, "data", "sales_scenarios.json")
+    with open(data_path, encoding="utf-8") as source:
+        return json.load(source)
+
 def initialize_database():
     """Checks if the active vector database is populated. If not, it populates it."""
     client = get_db_client()
@@ -18,12 +24,7 @@ def initialize_database():
 
     print("Database is empty! Reading json source and generating embeddings... This may take a minute.")
 
-    # Get data
-    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    data_path = os.path.join(base_dir, "data", "sales_scenarios.json")
-    
-    with open(data_path, "r") as f:
-        data = json.load(f)
+    data = load_sales_scenarios()
 
     # Extract lists for ChromaDB ingestion
     documents = [item["document"] for item in data]

@@ -4,7 +4,7 @@
  * IPA-to-Viseme converter.
  * Converts Cartesia's exact phoneme output (IPA) into viseme IDs for lip-sync.
  *
- * Viseme set (8 shapes):
+ * Viseme set (9 shapes):
  *   IDLE  – rest / closed mouth
  *   MBPV  – bilabial closure  (m, b, p)
  *   FV    – labiodental       (f, v, ph)
@@ -16,10 +16,24 @@
  *   TSN   – alveolar close    (t, d, n, l, r, s, z, k, c, g, x, q, ng)
  */
 
-export function ipaToViseme(phoneme) {
-  // Remove stress markers or length markers if any (like ː or ˑ or numeric stresses)
-  const cleanPhoneme = phoneme.replace(/[ːˑ0-9]/g, '');
-  return IPA_TO_VISEME[cleanPhoneme] || 'IDLE';
+function normalizePhoneme(phoneme) {
+  return phoneme.trim().replace(/[ˈˌːˑ0-9]|\u0361|\u035c/gu, '');
+}
+
+export function ipaToViseme(phoneme, fallback = 'IDLE') {
+  const cleanPhoneme = normalizePhoneme(phoneme);
+  return Object.hasOwn(IPA_TO_VISEME, cleanPhoneme) ? IPA_TO_VISEME[cleanPhoneme] : fallback;
+}
+
+const ARTICULATION_BY_IPA = {
+  o: 'O', oʊ: 'O', ɔ: 'O', ɔɪ: 'O',
+  u: 'UW', ʊ: 'UW', w: 'UW', ʊɹ: 'UW',
+  l: 'L', ɫ: 'L', s: 'SZ', z: 'SZ',
+};
+
+export function ipaToArticulation(phoneme, viseme) {
+  const normalized = normalizePhoneme(phoneme);
+  return Object.hasOwn(ARTICULATION_BY_IPA, normalized) ? ARTICULATION_BY_IPA[normalized] : viseme;
 }
 
 const IPA_TO_VISEME = {
@@ -33,10 +47,10 @@ const IPA_TO_VISEME = {
   'a': 'AH', 'aɪ': 'AH', 'aʊ': 'AH', 'ɑ': 'AH', 'æ': 'AH', 'ʌ': 'AH', 'ɔ': 'AH', 'ɒ': 'AH',
   
   // Spread vowels + glides
-  'e': 'EE', 'eɪ': 'EE', 'i': 'EE', 'ɪ': 'EE', 'ɛ': 'EE', 'j': 'EE', 'y': 'EE',
+  'e': 'EE', 'eɪ': 'EE', 'i': 'EE', 'ɪ': 'EE', 'ᵻ': 'EE', 'ɛ': 'EE', 'j': 'EE', 'y': 'EE',
   
   // Rounded vowels + glides
-  'o': 'OO', 'oʊ': 'OO', 'u': 'OO', 'ʊ': 'OO', 'w': 'OO', 'ɔɪ': 'OO',
+  'o': 'OO', 'oʊ': 'OO', 'u': 'OO', 'ʊ': 'OO', 'ʊɹ': 'OO', 'w': 'OO', 'ɔɪ': 'OO',
   
   // Dental
   'θ': 'TH', 'ð': 'TH', 'ð\u031e': 'TH',
@@ -53,3 +67,22 @@ const IPA_TO_VISEME = {
   'h': 'IDLE', 'ʔ': 'IDLE'
 };
 
+
+// Estimate an opening from the audio currently playing when no phoneme covers it.
+export function audioToViseme(samples, offset, sampleRate) {
+  const cursor = Math.floor(offset * sampleRate);
+  const halfWindow = Math.floor(sampleRate * 0.014);
+  const start = Math.max(0, cursor - halfWindow);
+  const end = Math.min(samples.length, cursor + halfWindow);
+  let energy = 0;
+  let count = 0;
+  for (let index = start; index < end; index += 8) {
+    energy += samples[index] * samples[index];
+    count++;
+  }
+  const rms = count ? Math.sqrt(energy / count) : 0;
+  if (rms < 0.012) return 'IDLE';
+  if (rms < 0.045) return 'TSN';
+  if (rms < 0.12) return 'EE';
+  return 'AH';
+}

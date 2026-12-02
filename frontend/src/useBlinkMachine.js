@@ -61,6 +61,7 @@ export function useBlinkMachine() {
   }, []);
 
   useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     let mounted = true;
 
     function triggerBlink() {
