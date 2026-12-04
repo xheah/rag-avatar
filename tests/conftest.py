@@ -9,9 +9,7 @@ Session patches (active for the entire test run):
 
 Additional patches applied only during the live-server fixture
 (Layer 3 barge-in tests):
-  - src.api.websockets.connect          → FakeCartesiaConnection
-  - src.api.generate_rag_response_v4_stream → _fake_rag_stream
-  - src.api.get_closest_matches         → returns []
+  - src.speech.websockets.connect       → FakeCartesiaConnection
   - CARTESIA_API_KEY env var            → "fake-key-for-tests"
 """
 
@@ -22,7 +20,7 @@ import socket
 import struct
 import threading
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient, ASGITransport
@@ -54,6 +52,8 @@ class _FakeCartesiaConnection:
     def __init__(self) -> None:
         self.closed = False
         self._closed_event: asyncio.Event | None = None
+        self._sent = asyncio.Event()
+        self.context = None
 
     def _closed_evt(self) -> asyncio.Event:
         # Lazy-create so the Event binds to the server's event loop, not the
@@ -62,8 +62,9 @@ class _FakeCartesiaConnection:
             self._closed_event = asyncio.Event()
         return self._closed_event
 
-    async def send(self, _data: str) -> None:   # noqa: D102
-        pass   # ignore outbound TTS requests from the server
+    async def send(self, data: str) -> None:
+        self.context = json.loads(data)["context_id"]
+        self._sent.set()
 
     async def close(self) -> None:              # noqa: D102
         self.closed = True
@@ -73,13 +74,14 @@ class _FakeCartesiaConnection:
         return self._generate()
 
     async def _generate(self):
+        await self._sent.wait()
         evt = self._closed_evt()
         for _ in range(_N_FAKE_CHUNKS):
             if evt.is_set():
                 return
             await asyncio.sleep(_CHUNK_DELAY)
             yield json.dumps(
-                {"type": "chunk", "data": _fake_pcm_b64(), "context_id": "fake"}
+                {"type": "chunk", "data": _fake_pcm_b64(), "context_id": self.context}
             )
         if not evt.is_set():
             yield json.dumps({
@@ -123,48 +125,6 @@ def fake_ws_connect(url: str, **kwargs) -> _FakeConnectAwaitable:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Fake LLM stream (used by the live-server fixture in Layer 3)
-# ─────────────────────────────────────────────────────────────────────────────
-
-async def _fake_rag_stream(user_query, retrieved_documents, chat_history="", active_scenario=None):
-    """
-    Replaces generate_rag_response_v4_stream for the live server.
-    Immediately yields a minimal tagged response without any network calls.
-    """
-    for token in [
-        "<thought>", "Analysing.", "</thought>",
-        "<speech>", "Good effort. ", "Here is the next scenario.", "</speech>",
-    ]:
-        await asyncio.sleep(0)  # yield control to allow other tasks to run
-        yield token
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Session-level startup patches (Layer 1 & 2 — no live server required)
-# ─────────────────────────────────────────────────────────────────────────────
-
-_STARTUP_PATCHES = [
-    patch("src.vectorstore.database_creation.initialize_database", return_value=None),
-    patch("src.config.get_embedding_model", return_value=MagicMock()),
-]
-
-
-def pytest_configure(config):
-    """Activate startup patches before any module import so tests never touch
-    the real ChromaDB or load the SentenceTransformer model."""
-    for p in _STARTUP_PATCHES:
-        p.start()
-
-
-def pytest_unconfigure(config):
-    for p in _STARTUP_PATCHES:
-        try:
-            p.stop()
-        except RuntimeError:
-            pass
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # Layer 2 — FastAPI async client (no live server)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -202,7 +162,7 @@ def _wait_for_port(host: str, port: int, timeout: float = 10.0) -> None:
     raise RuntimeError(f"Server {host}:{port} did not become ready in {timeout}s")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def live_server_url():
     """
     Starts a real uvicorn server in a background daemon thread.
@@ -211,19 +171,17 @@ def live_server_url():
       - CARTESIA_API_KEY env var set to a non-empty string so the TTS
         branch is entered.
       - websockets.connect → fake_ws_connect (FakeCartesiaConnection)
-      - generate_rag_response_v4_stream → _fake_rag_stream
-      - get_closest_matches → returns []
+      - playbook lookup returns no provider-backed matches for fixture queries.
 
-    These patches are active only for this fixture's lifetime and do NOT
-    interfere with Layer 1 / Layer 2 tests, which use ASGITransport.
+    Dismantle the provider stubs after the barge-in module so later tests can
+    exercise the real playbook lookup.
     """
     import uvicorn
 
     live_patches = [
         patch.dict("os.environ", {"CARTESIA_API_KEY": "fake-key-for-tests"}, clear=False),
-        patch("src.api.websockets.connect", side_effect=fake_ws_connect),
-        patch("src.api.generate_rag_response_v4_stream", new=_fake_rag_stream),
-        patch("src.api.get_closest_matches", return_value=[]),
+        patch("src.speech.websockets.connect", side_effect=fake_ws_connect),
+        patch("src.tutor.search_playbook", return_value=[]),
     ]
     for p in live_patches:
         p.start()
@@ -235,6 +193,7 @@ def live_server_url():
         host=_LIVE_HOST,
         port=_LIVE_PORT,
         log_level="error",
+        ws="websockets-sansio",
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)

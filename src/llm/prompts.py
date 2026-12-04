@@ -228,7 +228,9 @@ async def generate_chat_response_stream(user_query, chat_history):
             if chunk.choices and (token := chunk.choices[0].delta.content):
                 yield token
 
-async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_history="", active_scenario=None):
+async def generate_rag_response_v4_stream(
+    user_query, retrieved_documents, chat_history="", active_scenario=None, *, model=None, on_usage=None,
+):
     context_str = "\n\n".join([
         f"[Sales Scenario {i+1}]:\n{doc['document']}" 
         for i, doc in enumerate(retrieved_documents)
@@ -251,8 +253,9 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
     </student_input>
     """
     client = get_async_llm_client()
+    options = GROQ_CHAT_OPTIONS if model is None else {**GROQ_CHAT_OPTIONS, "model": model}
     stream = await client.chat.completions.create(
-        **GROQ_CHAT_OPTIONS,
+        **options,
         messages=[
             {"role": "system", "content": QUIZ_GRADING_INSTRUCTION if active_scenario else QUIZ_STREAM_INSTRUCTION},
             {"role": "user", "content": user_prompt}
@@ -265,6 +268,10 @@ async def generate_rag_response_v4_stream(user_query, retrieved_documents, chat_
     )
     async with stream:
         async for chunk in stream:
+            if on_usage is not None:
+                usage = getattr(chunk, "usage", None) or getattr(getattr(chunk, "x_groq", None), "usage", None)
+                if usage is not None:
+                    on_usage(usage)
             if chunk.choices and (token := chunk.choices[0].delta.content):
                 yield token
 

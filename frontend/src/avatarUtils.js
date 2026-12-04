@@ -26,9 +26,12 @@ export function ipaToViseme(phoneme, fallback = 'IDLE') {
 }
 
 const ARTICULATION_BY_IPA = {
-  o: 'O', oʊ: 'O', ɔ: 'O', ɔɪ: 'O',
+  aɪ: 'AI', aʊ: 'AW', eɪ: 'AY', ɔɪ: 'OY', oʊ: 'OW', əʊ: 'OW',
+  o: 'O', ɔ: 'O',
   u: 'UW', ʊ: 'UW', w: 'UW', ʊɹ: 'UW',
+  e: 'EH', ɛ: 'EH', ə: 'UH', h: 'UH', ɚ: 'ER', ɝ: 'ER', ɜ: 'ER', ɹ: 'ER', r: 'ER',
   l: 'L', ɫ: 'L', s: 'SZ', z: 'SZ',
+  sil: 'IDLE', pau: 'IDLE',
 };
 
 export function ipaToArticulation(phoneme, viseme) {
@@ -66,23 +69,3 @@ const IPA_TO_VISEME = {
   // Glottal / Breath
   'h': 'IDLE', 'ʔ': 'IDLE'
 };
-
-
-// Estimate an opening from the audio currently playing when no phoneme covers it.
-export function audioToViseme(samples, offset, sampleRate) {
-  const cursor = Math.floor(offset * sampleRate);
-  const halfWindow = Math.floor(sampleRate * 0.014);
-  const start = Math.max(0, cursor - halfWindow);
-  const end = Math.min(samples.length, cursor + halfWindow);
-  let energy = 0;
-  let count = 0;
-  for (let index = start; index < end; index += 8) {
-    energy += samples[index] * samples[index];
-    count++;
-  }
-  const rms = count ? Math.sqrt(energy / count) : 0;
-  if (rms < 0.012) return 'IDLE';
-  if (rms < 0.045) return 'TSN';
-  if (rms < 0.12) return 'EE';
-  return 'AH';
-}

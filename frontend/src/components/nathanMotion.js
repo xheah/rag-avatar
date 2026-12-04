@@ -1,33 +1,22 @@
-const REST = [0, 0.65];
-const SMALL = [0.27, 0.67];
-const VISEMES = {
-  IDLE: REST,
-  MBPV: REST,
-  AH: [0.89, 0.80],
-  EE: [0.32, 1],
-  O: [0.67, 0.30],
-  OO: [0.54, 0.25],
-  UW: [0.37, 0.10],
-  FV: [0.17, 0.91],
-  SZ: [0.20, 0.94],
-  SH: [0.29, 0.47],
-  TH: SMALL,
-  L: SMALL,
-  TSN: SMALL,
-};
+import { RESTING_MOUTH } from './nathanSpeech';
 
-export const NATHAN_CONTROLS = { mouthOpen: REST[0], mouthWidth: REST[1], eyeOpen: 1 };
+export const NATHAN_CONTROLS = { ...RESTING_MOUTH, eyeOpen: 1, breath: 0 };
 
 const CLOSE = 0.062;
 const HOLD = 0.027;
 const REOPEN = 0.096;
-const clamp = (value, max = 1) => Math.max(0, Math.min(value, max));
+const BREATH_SECONDS = 6.4;
 const ease = value => value * value * (3 - 2 * value);
-const mouthShape = viseme => Object.hasOwn(VISEMES, viseme) ? VISEMES[viseme] : REST;
+
+function settle(value, rest, decay) {
+  const difference = (value - rest) * decay;
+  return Math.abs(difference) < 0.004 ? rest : rest + difference;
+}
 
 export function createNathanMotion(random = Math.random) {
   const values = { ...NATHAN_CONTROLS };
   let untilBlink = 2.3 + random() * 2.7;
+  let breathTime = 0;
 
   function blink(dt, reducedMotion) {
     if (reducedMotion) {
@@ -46,20 +35,16 @@ export function createNathanMotion(random = Math.random) {
     return 1;
   }
 
-  function step(dt, { speaking, viseme, upcoming, anticipation = 0, reducedMotion = false }) {
-    dt = clamp(dt, 0.05);
-    const [open, width] = speaking ? mouthShape(viseme) : REST;
-    const [nextOpen, nextWidth] = upcoming ? mouthShape(upcoming) : [open, width];
-    const blend = speaking && open > 0 ? clamp(anticipation, 0.5) : 0;
-    const targetOpen = open + (nextOpen - open) * blend;
-    const targetWidth = width + (nextWidth - width) * blend;
-
-    // Close promptly on lip consonants and silence, then release into the next vowel.
-    const openingSpeed = targetOpen === 0 ? 110 : 49;
-    values.mouthOpen += (targetOpen - values.mouthOpen) * (1 - Math.exp(-openingSpeed * dt));
-    if (targetOpen === 0 && values.mouthOpen < 0.015) values.mouthOpen = 0;
-    values.mouthWidth += (targetWidth - values.mouthWidth) * (1 - Math.exp(-52 * dt));
+  function step(dt, { mouth, reducedMotion = false }) {
+    dt = Math.max(0, Math.min(dt, 0.05));
+    // Speech is already eased on the audio timeline. Only an interruption or
+    // the end of playback needs a separate return to the resting pose.
+    const decay = mouth ? 0 : Math.exp(-85 * dt);
+    values.mouthOpen = mouth?.mouthOpen ?? settle(values.mouthOpen, RESTING_MOUTH.mouthOpen, decay);
+    values.mouthWidth = mouth?.mouthWidth ?? settle(values.mouthWidth, RESTING_MOUTH.mouthWidth, decay);
     values.eyeOpen = blink(dt, reducedMotion);
+    breathTime = reducedMotion ? 0 : (breathTime + dt) % BREATH_SECONDS;
+    values.breath = (1 - Math.cos(2 * Math.PI * breathTime / BREATH_SECONDS)) / 2;
     return values;
   }
 

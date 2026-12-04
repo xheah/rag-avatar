@@ -1,6 +1,11 @@
 import asyncio
-from dataclasses import dataclass
-from typing import Dict, Set
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
+from time import monotonic
+
+SESSION_TTL = 60 * 60
+MAX_SESSIONS = 512
+MAX_REPLAYS = 12
 
 
 @dataclass(frozen=True)
@@ -9,47 +14,80 @@ class QuizProgress:
     active_id: str | None
 
 
+@dataclass
+class Session:
+    history: deque = field(default_factory=lambda: deque(maxlen=12))
+    quiz: QuizProgress | None = None
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    replays: OrderedDict = field(default_factory=OrderedDict)
+    last_used: float = field(default_factory=monotonic)
+
+
 class StateManager:
     def __init__(self):
-        self._sessions: Dict[str, str] = {}
-        self._quizzes: Dict[str, QuizProgress] = {}
-        self._cancel_events: Dict[str, asyncio.Event] = {}
-        self._pcs: Set = set()
+        self._sessions: OrderedDict[str, Session] = OrderedDict()
+        self._pcs: set = set()
 
-    def get_session(self, session_id: str) -> str:
-        return self._sessions.get(session_id, "")
+    def expire_sessions(self):
+        now = monotonic()
+        while self._sessions:
+            oldest, entry = next(iter(self._sessions.items()))
+            if now - entry.last_used < SESSION_TTL:
+                break
+            entry.cancel.set()
+            self._sessions.pop(oldest)
 
-    def update_session(self, session_id: str, content: str):
-        if session_id not in self._sessions:
-            self._sessions[session_id] = content
-        else:
-            self._sessions[session_id] += content
+    def _touch(self, session_id: str) -> Session:
+        self.expire_sessions()
+        entry = self._sessions.get(session_id)
+        if entry is None:
+            if len(self._sessions) >= MAX_SESSIONS:
+                _, oldest = self._sessions.popitem(last=False)
+                oldest.cancel.set()
+            entry = self._sessions[session_id] = Session()
+        entry.last_used = monotonic()
+        self._sessions.move_to_end(session_id)
+        return entry
+
+    def get_history(self, session_id: str) -> list[dict[str, str]]:
+        return list(self._touch(session_id).history)
 
     def clear_session(self, session_id: str):
-        self._sessions[session_id] = ""
-        self._quizzes.pop(session_id, None)
+        entry = self._sessions.pop(session_id, None)
+        if entry:
+            entry.cancel.set()
 
     def get_quiz_progress(self, session_id: str) -> QuizProgress | None:
-        return self._quizzes.get(session_id)
+        return self._touch(session_id).quiz
 
-    def set_quiz_progress(self, session_id: str, progress: QuizProgress | None):
-        if progress is not None:
-            self._quizzes[session_id] = progress
-        else:
-            self._quizzes.pop(session_id, None)
+    def get_replay(self, session_id: str, turn_id: str | None):
+        return self._touch(session_id).replays.get(turn_id)
 
     def get_cancel_event(self, session_id: str) -> asyncio.Event:
-        if session_id not in self._cancel_events:
-            self._cancel_events[session_id] = asyncio.Event()
-        return self._cancel_events[session_id]
+        return self._touch(session_id).cancel
 
     def start_turn(self, session_id: str) -> asyncio.Event:
-        previous = self._cancel_events.get(session_id)
-        if previous is not None:
-            previous.set()
-        cancel_event = asyncio.Event()
-        self._cancel_events[session_id] = cancel_event
-        return cancel_event
+        entry = self._touch(session_id)
+        entry.cancel.set()
+        entry.cancel = asyncio.Event()
+        return entry.cancel
+
+    def commit_turn(self, session_id, cancel, turn_id, action, query, progress, result) -> bool:
+        entry = self._sessions.get(session_id)
+        if not entry or entry.cancel is not cancel or cancel.is_set():
+            return False
+        entry.quiz = progress
+        if query and action in ("auto", "ask", "answer"):
+            entry.history.extend((
+                {"role": "user", "content": query[:1500]},
+                {"role": "assistant", "content": result["text"][:1500]},
+            ))
+        if turn_id:
+            entry.replays[turn_id] = (action, query, result)
+            if len(entry.replays) > MAX_REPLAYS:
+                entry.replays.popitem(last=False)
+        self._touch(session_id)
+        return True
 
     def add_pc(self, pc):
         self._pcs.add(pc)
@@ -57,5 +95,8 @@ class StateManager:
     def remove_pc(self, pc):
         self._pcs.discard(pc)
 
-# Global instance to be used by the application
+    def peers(self):
+        return tuple(self._pcs)
+
+
 app_state = StateManager()

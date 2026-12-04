@@ -23,5 +23,35 @@
     "id": "scenario_5",
     "document": "Question: We are currently hooked into the legacy Enterprise tool, the migration would be far too painful to switch now. Rubric/Key Points: 1. Validate the pain and risk of switching foundational tools. 2. Highlight our white-glove onboarding service and automated migration scripts that reduce downtime. 3. Offer a reference or case study of a customer who successfully made the exact same switch.",
     "metadata": {"type": "sales_scenario"}
+  },
+  {
+    "id": "scenario_6",
+    "version": "1",
+    "document": "Question: Can you jump straight into a demo? I only have ten minutes. Rubric/Key Points: 1. Respect the buyer’s time and agree to keep the demo focused. 2. Ask one short question about the workflow or result that matters most. 3. Show how you would use the answer to pick what to demonstrate. 4. Agree on how to use the last minute to confirm a useful next step.",
+    "metadata": {"type": "sales_scenario", "topic": "discovery", "difficulty": "introductory"}
+  },
+  {
+    "id": "scenario_7",
+    "version": "1",
+    "document": "Question: We’ll try your product for a month and see what happens. Rubric/Key Points: 1. Agree on a specific workflow and a bounded group of users for the pilot. 2. Identify a baseline and at least one outcome that would indicate success. 3. Clarify who owns the pilot on both sides. 4. Agree up front on a review date and the decision you will make then.",
+    "metadata": {"type": "sales_scenario", "topic": "pilot", "difficulty": "intermediate"}
+  },
+  {
+    "id": "scenario_8",
+    "version": "1",
+    "document": "Question: Our security team needs confirmation that you meet every requirement on this form by Friday. Rubric/Key Points: 1. Ask which requirements are blocking the purchase and who reviews them. 2. Offer current approved documentation for verified claims. 3. Escalate unconfirmed answers to the owner who can verify them. 4. Commit to a specific update by Friday without promising a certification or capability you have not verified.",
+    "metadata": {"type": "sales_scenario", "topic": "security-review", "difficulty": "intermediate"}
+  },
+  {
+    "id": "scenario_9",
+    "version": "1",
+    "document": "Question: Send me some information and I’ll get back to you if we are interested. Rubric/Key Points: 1. Ask what information would help the prospect make a decision. 2. Tie the promised material to the prospect’s stated priority. 3. Make a concrete, low-pressure proposal for following up. 4. Give the prospect a way to decline or set a better time.",
+    "metadata": {"type": "sales_scenario", "topic": "follow-up", "difficulty": "introductory"}
+  },
+  {
+    "id": "scenario_10",
+    "version": "1",
+    "document": "Question: We’ll sign this week if you give us another fifteen percent off. Rubric/Key Points: 1. Ask what the concession would solve and confirm whether signing depends on anything else. 2. Explore an alternative such as scope, timing, or contract length. 3. Tie any concession to a verified mutual commitment. 4. Confirm internal authority before promising any changes.",
+    "metadata": {"type": "sales_scenario", "topic": "negotiation", "difficulty": "intermediate"}
   }
 ]

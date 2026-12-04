@@ -8,40 +8,30 @@ function sample(motion, options, frames = 45) {
 }
 
 describe('Nathan’s face controls', () => {
-  it('keeps wide, rounded, and pursed speech shapes distinct', () => {
-    const pose = viseme => sample(createNathanMotion(), { speaking: true, viseme });
-    const wide = pose('AH');
-    const round = pose('O');
-    const pursed = pose('UW');
-    expect(wide.mouthOpen).toBeGreaterThan(round.mouthOpen + 0.15);
-    expect(wide.mouthWidth).toBeGreaterThan(round.mouthWidth + 0.4);
-    expect(round.mouthWidth).toBeGreaterThan(pursed.mouthWidth + 0.15);
-  });
-
-  it('anticipates a vowel without opening a lip consonant early', () => {
+  it('applies audio-timed poses on the first frame', () => {
     const motion = createNathanMotion();
-    const speech = { speaking: true, upcoming: 'AH', anticipation: 0.45 };
-    const narrow = sample(motion, { ...speech, viseme: 'UW' });
-    expect(narrow.mouthOpen).toBeGreaterThan(0.45);
-    const closed = sample(motion, { ...speech, viseme: 'MBPV' }, 4);
-    expect(closed.mouthOpen).toBe(0);
+    const open = sample(motion, { mouth: { mouthOpen: 0.8, mouthWidth: 0.72 } }, 1);
+    expect(open.mouthOpen).toBe(0.8);
+    const closed = sample(motion, { mouth: { mouthOpen: 0, mouthWidth: 0.59 } }, 1);
+    expect(closed).toMatchObject({ mouthOpen: 0, mouthWidth: 0.59 });
   });
 
   it('blinks through speech while the mouth stays driven by the phoneme', () => {
     const motion = createNathanMotion(() => 0);
-    const frames = Array.from({ length: 159 }, () => ({ ...motion.step(1 / 60, { speaking: true, viseme: 'EE' }) }));
+    const mouth = { mouthOpen: 0.27, mouthWidth: 0.95 };
+    const frames = Array.from({ length: 159 }, () => ({ ...motion.step(1 / 60, { mouth }) }));
     const shut = frames.find(pose => pose.eyeOpen === 0);
     expect(shut).toBeDefined();
-    expect(shut.mouthOpen).toBeCloseTo(0.32);
+    expect(shut).toMatchObject(mouth);
     expect(frames.at(-1).eyeOpen).toBe(1);
   });
 
   it('suppresses blinking in reduced motion and closes the mouth when playback stops', () => {
     const motion = createNathanMotion(() => 0);
-    const talking = sample(motion, { speaking: true, viseme: 'AH', reducedMotion: true }, 210);
+    const talking = sample(motion, { mouth: { mouthOpen: 0.86, mouthWidth: 0.78 }, reducedMotion: true }, 210);
     expect(talking.eyeOpen).toBe(1);
     expect(talking.mouthOpen).toBeGreaterThan(0.8);
-    const stopped = sample(motion, { speaking: false, viseme: 'AH', reducedMotion: true });
+    const stopped = sample(motion, { reducedMotion: true }, 12);
     expect(stopped).toEqual(NATHAN_CONTROLS);
   });
 });

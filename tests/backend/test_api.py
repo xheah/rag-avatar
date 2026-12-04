@@ -1,529 +1,284 @@
-"""
-tests/backend/test_api.py
--------------------------
-Layer 2 — FastAPI integration tests.
+"""HTTP contracts and the shared text and voice tutoring lifecycle."""
 
-Uses httpx.AsyncClient with ASGITransport so no real server is started.
-All downstream network calls (Groq, Cartesia, Deepgram) are mocked so
-tests run offline without consuming API credits.
-
-Test groups
-  1. GET /                     — index HTML
-  2. POST /api/chat            — synchronous chat endpoint
-  3. POST /api/chat_stream     — SSE streaming endpoint
-  4. POST /api/clear           — session reset
-  5. Session state             — history accumulates and is isolated
-"""
-
+import asyncio
 import json
-import httpx
+from contextlib import aclosing
+from unittest.mock import AsyncMock
+
+from httpx import ASGITransport, AsyncClient
 import pytest
-from groq import AuthenticationError
-from unittest.mock import patch, MagicMock, AsyncMock
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Shared mock builders
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _sync_completion(content: str):
-    choice = MagicMock()
-    choice.message.content = content
-    resp = MagicMock()
-    resp.choices = [choice]
-    return resp
-
-
-def _rag_llm_output():
-    """Typical tagged output from the RAG LLM."""
-    return "<thought>Analysing answer.</thought><speech>Score: 80%. Good effort. Next scenario.</speech>"
-
-
-def _chat_llm_output():
-    return "Welcome! Say 'Start Quiz' when ready."
-
-
-def _retriever_results(n=2):
-    return [
-        {"id": f"doc_{i}", "document": f"Sales scenario {i}", "type": "scenario"}
-        for i in range(n)
-    ]
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Helpers to collect SSE events from a streaming response
-# ─────────────────────────────────────────────────────────────────────────────
-
-async def _collect_sse_payloads(response) -> list[dict]:
-    """
-    Iterates lines from an httpx streaming response and returns a list of
-    parsed JSON payloads for every `data: {...}` SSE line.
-    """
-    payloads = []
-    async for line in response.aiter_lines():
-        line = line.strip()
-        if not line.startswith("data: "):
-            continue
-        body = line[6:].strip()
-        if body in ("[DONE]", ""):
-            continue
-        try:
-            payloads.append(json.loads(body))
-        except json.JSONDecodeError:
-            pass
-    return payloads
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Common patch context for all streaming tests:
-#   - LLM returns a simple token sequence
-#   - Retriever returns dummy docs
-#   - Cartesia WebSocket is silently skipped (no CARTESIA_API_KEY)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _stream_patches():
-    """
-    Returns a list of patch objects that together mock the entire LLM + retriever
-    pipeline for the /api/chat_stream endpoint.
-    """
-    token_chunks = ["<thought>ok</thought>", "<speech>", "Hello", " world", "</speech>"]
-
-    async def _async_iter_chunks(chunks):
-        for raw in chunks:
-            chunk = MagicMock()
-            chunk.choices[0].delta.content = raw
-            yield chunk
-        # sentinel
-        end = MagicMock()
-        end.choices[0].delta.content = None
-        yield end
-
-    mock_stream = MagicMock()
-    mock_stream.__aenter__.return_value = mock_stream
-    mock_stream.__aiter__ = lambda s: _async_iter_chunks(token_chunks).__aiter__()
-
-    async_llm_mock = AsyncMock(return_value=mock_stream)
-
-    return [
-        patch(
-            "src.api.get_closest_matches",
-            return_value=_retriever_results()
-        ),
-        patch(
-            "src.llm.prompts.get_async_llm_client",
-            return_value=MagicMock(
-                chat=MagicMock(
-                    completions=MagicMock(create=async_llm_mock)
-                )
-            )
-        ),
-        # Ensure CARTESIA_API_KEY is absent so the WS branch is skipped cleanly
-        patch.dict("os.environ", {"CARTESIA_API_KEY": ""}, clear=False),
-    ]
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1. GET /
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestIndexRoute:
-
-    @pytest.mark.asyncio
-    @patch("src.api.open", create=True)
-    async def test_returns_200(self, mock_open, async_client):
-        mock_open.return_value.__enter__.return_value.read.return_value = "<html></html>"
-        resp = await async_client.get("/")
-        assert resp.status_code == 200
-
-    @pytest.mark.asyncio
-    @patch("src.api.open", create=True)
-    async def test_returns_html_content_type(self, mock_open, async_client):
-        mock_open.return_value.__enter__.return_value.read.return_value = "<html></html>"
-        resp = await async_client.get("/")
-        assert "text/html" in resp.headers["content-type"]
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2. POST /api/chat  (synchronous)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestChatEndpoint:
-
-    def _patch_sync_pipeline(self, route="RAG"):
-        """Patches the entire sync pipeline: router, retriever, LLM."""
-        return [
-            patch("src.api.adaptive_router", return_value=route),
-            patch("src.api.rewrite_query", return_value="rewritten query"),
-            patch("src.api.get_closest_matches", return_value=_retriever_results()),
-            patch(
-                "src.api.generate_rag_response_v4",
-                return_value=("Score: 80%. Good effort.", "My analysis.")
-            ),
-            patch(
-                "src.api.generate_chat_response",
-                return_value=_chat_llm_output()
-            ),
-        ]
-
-    @pytest.mark.asyncio
-    async def test_returns_200_status(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Hello!"),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "Hello", "session_id": "test_200"}
-            )
-        assert resp.status_code == 200
-
-    @pytest.mark.asyncio
-    async def test_chat_route_returns_expected_keys(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Hello!"),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "Hi", "session_id": "test_keys"}
-            )
-        data = resp.json()
-        assert "response" in data
-        assert "route" in data
-
-    @pytest.mark.asyncio
-    async def test_rag_route_returns_expected_keys(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="RAG"),
-            patch("src.api.rewrite_query", return_value="rewritten"),
-            patch("src.api.get_closest_matches", return_value=_retriever_results()),
-            patch("src.api.generate_rag_response_v4", return_value=("Answer.", "Thought.")),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "I would cold call.", "session_id": "test_rag"}
-            )
-        data = resp.json()
-        assert "response" in data
-        assert "thoughts" in data
-        assert "route" in data
-
-    @pytest.mark.asyncio
-    async def test_chat_route_value_is_chat(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Hi there!"),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "Hello", "session_id": "test_route_val"}
-            )
-        assert resp.json()["route"] == "CHAT"
-
-    @pytest.mark.asyncio
-    async def test_rag_route_value_is_rag(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="RAG"),
-            patch("src.api.rewrite_query", return_value="rewritten"),
-            patch("src.api.get_closest_matches", return_value=[]),
-            patch("src.api.generate_rag_response_v4", return_value=("Answer.", "Thought.")),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "Start quiz", "session_id": "test_rag_val"}
-            )
-        assert resp.json()["route"] == "RAG"
-
-    @pytest.mark.asyncio
-    async def test_llm_exception_returns_error_key(self, async_client):
-        with (
-            patch("src.api.adaptive_router", return_value="RAG"),
-            patch("src.api.rewrite_query", return_value="q"),
-            patch("src.api.get_closest_matches", return_value=[]),
-            patch("src.api.generate_rag_response_v4", side_effect=RuntimeError("LLM down")),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "test", "session_id": "test_err"}
-            )
-        assert resp.status_code == 200  # endpoint catches and returns error dict
-        assert "error" in resp.json()
-
-    @pytest.mark.asyncio
-    async def test_default_session_id_is_accepted(self, async_client):
-        """Request without session_id should use the default value without crashing."""
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Hello!"),
-        ):
-            resp = await async_client.post(
-                "/api/chat", json={"message": "Hi"}
-            )
-        assert resp.status_code == 200
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3. POST /api/chat_stream  (SSE)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestChatStreamEndpoint:
-
-    @pytest.mark.asyncio
-    async def test_quiz_advances_even_when_the_model_returns_only_feedback(self, async_client):
-        grading_calls = []
-        catalog = [
-            {"id": "price", "document": "Question: It costs too much. Rubric/Key Points: Acknowledge the price."},
-            {"id": "budget", "document": "Question: We have no budget. Rubric/Key Points: Ask about timing."},
-            {"id": "manager", "document": "Question: I need to ask my manager. Rubric/Key Points: Offer to help."},
-        ]
-
-        async def quiz_stream(**kwargs):
-            grading_calls.append(kwargs)
-            yield "<speech>Score: 0%. Acknowledge the objection first.</speech>"
-
-        with (
-            patch("src.api.load_sales_scenarios", return_value=catalog),
-            patch("src.api.generate_rag_response_v4_stream", new=quiz_stream),
-            patch("src.api.get_closest_matches", return_value=[]),
-            patch("src.api.TTSOrchestrator.connect", autospec=True, side_effect=lambda tts: setattr(tts, "ws", True)),
-            patch("src.api.TTSOrchestrator.send_text", new_callable=AsyncMock) as synthesize,
-            patch("src.api.TTSOrchestrator.close", new_callable=AsyncMock),
-        ):
-            session = {"session_id": "pending-quiz-test"}
-
-            async def turn(message):
-                synthesize.reset_mock()
-                response = await async_client.post("/api/chat_stream", json={**session, "message": message})
-                events = await _collect_sse_payloads(response)
-                raw = "".join(event["content"] for event in events if event["type"] == "chunk")
-                spoken = raw.split("</speech>", 1)[0].removeprefix("<speech>")
-                assert "".join(call.args[0] for call in synthesize.await_args_list) == spoken
-                return spoken
-
-            assert "It costs too much." in await turn("Start quiz")
-            graded = await turn("Decide for yourself.")
-            assert "Score: 0%." in graded
-            assert "Next scenario: We have no budget." in graded
-            assert "I need to ask my manager." in await turn("aren't you supposed to give me the next scenario now")
-            assert "completed the quiz" in await turn("I can join the call with your manager.")
-            await async_client.post("/api/clear", json={**session, "message": ""})
-            assert "It costs too much." in await turn("Start quiz")
-
-        assert [call["active_scenario"] for call in grading_calls] == [
-            "It costs too much.", "I need to ask my manager.",
-        ]
-        assert [call["retrieved_documents"] for call in grading_calls] == [[catalog[0]], [catalog[2]]]
-
-    @pytest.mark.asyncio
-    async def test_quiz_metadata_is_emitted_separately_from_spoken_text(self, async_client):
-        async def quiz_stream(**_):
-            yield '<speech>Ask about budget. What is the timeline?</speech><qui'
-            yield 'z>{"scenario":"What is the timeline?","feedback":'
-            yield '{"score":75,"strength":"Asked about budget.","next_step":"Check urgency."}}</quiz>'
-
-        with (
-            patch("src.api.generate_rag_response_v4_stream", new=quiz_stream),
-            patch("src.api.get_closest_matches", return_value=[]),
-            patch("src.api.TTSOrchestrator.connect", autospec=True, side_effect=lambda tts: setattr(tts, "ws", True)),
-            patch("src.api.TTSOrchestrator.send_text", new_callable=AsyncMock) as synthesize,
-            patch("src.api.TTSOrchestrator.close", new_callable=AsyncMock),
-        ):
-            response = await async_client.post("/api/chat_stream", json={"message": "My answer", "session_id": "quiz-test"})
-
-        events = await _collect_sse_payloads(response)
-        quiz = next(event["content"] for event in events if event["type"] == "quiz")
-        assert quiz == {
-            "scenario": "What is the timeline?",
-            "feedback": {"score": 75, "strength": "Asked about budget.", "next_step": "Check urgency."},
-        }
-        assert "".join(call.args[0] for call in synthesize.await_args_list) == "Ask about budget. What is the timeline?"
-
-    @pytest.mark.asyncio
-    async def test_provider_failure_returns_safe_error_and_ends_stream(self, async_client):
-        async def failed_stream(**_):
-            request = httpx.Request("POST", "https://api.groq.com")
-            response = httpx.Response(401, request=request)
-            raise AuthenticationError("raw provider error", response=response, body=None)
-            yield
-
-        with (
-            patch("src.api.generate_rag_response_v4_stream", new=failed_stream),
-            patch("src.api.get_closest_matches", return_value=[]),
-            patch.dict("os.environ", {"CARTESIA_API_KEY": ""}),
-        ):
-            response = await async_client.post("/api/chat_stream", json={"message": "hi"})
-
-        events = await _collect_sse_payloads(response)
-        assert [event["type"] for event in events] == ["error", "done"]
-        assert "Groq rejected the API key" in events[0]["message"]
-        assert "raw provider error" not in response.text
-
-    @pytest.mark.asyncio
-    async def test_returns_200_status(self, async_client):
-        with _stream_patches()[0], _stream_patches()[1], _stream_patches()[2]:
-            resp = await async_client.post(
-                "/api/chat_stream",
-                json={"message": "Hello", "session_id": "test_stream_200"},
-            )
-        assert resp.status_code == 200
-
-    @pytest.mark.asyncio
-    async def test_content_type_is_event_stream(self, async_client):
-        with _stream_patches()[0], _stream_patches()[1], _stream_patches()[2]:
-            resp = await async_client.post(
-                "/api/chat_stream",
-                json={"message": "Hello", "session_id": "test_stream_ct"},
-            )
-        assert "text/event-stream" in resp.headers["content-type"]
-
-    @pytest.mark.asyncio
-    async def test_stream_contains_chunk_events(self, async_client):
-        patches = _stream_patches()
-        with patches[0], patches[1], patches[2]:
-            async with async_client.stream(
-                "POST", "/api/chat_stream",
-                json={"message": "Start quiz", "session_id": "test_stream_chunks"},
-            ) as r:
-                payloads = await _collect_sse_payloads(r)
-
-        types = [p["type"] for p in payloads]
-        assert "chunk" in types, f"Expected 'chunk' events but got: {types}"
-
-    @pytest.mark.asyncio
-    async def test_stream_ends_with_done_event(self, async_client):
-        patches = _stream_patches()
-        with patches[0], patches[1], patches[2]:
-            async with async_client.stream(
-                "POST", "/api/chat_stream",
-                json={"message": "Start quiz", "session_id": "test_stream_done"},
-            ) as r:
-                payloads = await _collect_sse_payloads(r)
-
-        assert payloads, "Stream yielded no events"
-        assert payloads[-1]["type"] == "done", (
-            f"Last event type was '{payloads[-1]['type']}', expected 'done'"
-        )
-
-    @pytest.mark.asyncio
-    async def test_done_event_contains_server_metrics(self, async_client):
-        patches = _stream_patches()
-        with patches[0], patches[1], patches[2]:
-            async with async_client.stream(
-                "POST", "/api/chat_stream",
-                json={"message": "Hello", "session_id": "test_stream_metrics"},
-            ) as r:
-                payloads = await _collect_sse_payloads(r)
-
-        done_events = [p for p in payloads if p["type"] == "done"]
-        assert done_events, "No 'done' event found"
-        metrics = done_events[0].get("server_metrics", {})
-        assert "t_first_token" in metrics
-        assert "t_llm_done" in metrics
-
-    @pytest.mark.asyncio
-    async def test_chunk_events_have_content_key(self, async_client):
-        patches = _stream_patches()
-        with patches[0], patches[1], patches[2]:
-            async with async_client.stream(
-                "POST", "/api/chat_stream",
-                json={"message": "Start quiz", "session_id": "test_stream_content"},
-            ) as r:
-                payloads = await _collect_sse_payloads(r)
-
-        chunk_events = [p for p in payloads if p["type"] == "chunk"]
-        assert chunk_events, "No 'chunk' events found"
-        assert all("content" in p for p in chunk_events)
-
-    @pytest.mark.asyncio
-    async def test_first_event_type_is_chunk(self, async_client):
-        """The first SSE event should be a text chunk, not an audio or done event."""
-        patches = _stream_patches()
-        with patches[0], patches[1], patches[2]:
-            async with async_client.stream(
-                "POST", "/api/chat_stream",
-                json={"message": "Start quiz", "session_id": "test_stream_first"},
-            ) as r:
-                payloads = await _collect_sse_payloads(r)
-
-        assert payloads[0]["type"] == "chunk"
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 4. POST /api/clear
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestClearEndpoint:
-
-    @pytest.mark.asyncio
-    async def test_returns_200(self, async_client):
-        resp = await async_client.post(
-            "/api/clear", json={"message": "", "session_id": "test_clear_200"}
-        )
-        assert resp.status_code == 200
-
-    @pytest.mark.asyncio
-    async def test_returns_cleared_status(self, async_client):
-        resp = await async_client.post(
-            "/api/clear", json={"message": "", "session_id": "test_clear_status"}
-        )
-        assert resp.json() == {"status": "cleared"}
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 5. Session state
-# ─────────────────────────────────────────────────────────────────────────────
-
-class TestSessionState:
-
-    @pytest.mark.asyncio
-    async def test_clear_resets_session_history(self, async_client):
-        """
-        After /api/clear, the session history should be empty.
-        We verify this by inspecting the sessions dict directly.
-        """
-        from src.api import sessions
-
-        session_id = "test_session_clear"
-
-        # Seed history artificially
-        sessions[session_id] = "User: hello\nAvatar: hi\n"
-
-        resp = await async_client.post(
-            "/api/clear", json={"message": "", "session_id": session_id}
-        )
-        assert resp.status_code == 200
-        assert sessions.get(session_id, None) == ""
-
-    @pytest.mark.asyncio
-    async def test_chat_accumulates_history(self, async_client):
-        """Each /api/chat call should append to sessions[session_id]."""
-        from src.api import sessions
-
-        session_id = "test_session_accum"
-        sessions.pop(session_id, None)  # start clean
-
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Hi there!"),
-        ):
-            await async_client.post(
-                "/api/chat", json={"message": "Hello", "session_id": session_id}
-            )
-
-        assert session_id in sessions
-        assert "Hello" in sessions[session_id]
-        assert "Hi there!" in sessions[session_id]
-
-    @pytest.mark.asyncio
-    async def test_different_sessions_are_isolated(self, async_client):
-        """History for session A must not bleed into session B."""
-        from src.api import sessions
-
-        for sid in ("iso_session_a", "iso_session_b"):
-            sessions.pop(sid, None)
-
-        with (
-            patch("src.api.adaptive_router", return_value="CHAT"),
-            patch("src.api.generate_chat_response", return_value="Response A"),
-        ):
-            await async_client.post(
-                "/api/chat", json={"message": "Message for A", "session_id": "iso_session_a"}
-            )
-
-        # Session B should have no knowledge of session A's messages
-        history_b = sessions.get("iso_session_b", "")
-        assert "Message for A" not in history_b
+
+from src.api import app
+from src.llm.prompts import QuizFeedback
+from src.llm.tutor import GradeAssessment, InvalidAssessment, public_answer
+from src.turns import turn_events
+from src.utils.state import app_state
+
+
+def events(response):
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+def public_event(turn, event_type):
+    return next(event["content"] for event in turn if event["type"] == event_type)
+
+
+def spoken(turn):
+    return "".join(event["content"] for event in turn if event["type"] == "chunk")
+
+
+async def send(client, session, message, endpoint="/api/chat_stream", **options):
+    response = await client.post(endpoint, json={"message": message, "session_id": session, "speak": False, **options})
+    response.raise_for_status()
+    return events(response) if endpoint.endswith("_stream") else response.json()
+
+
+def assessment(score, strength, next_step):
+    return GradeAssessment(
+        speech=f"Score: {score}%. {strength} {next_step}",
+        feedback=QuizFeedback(score=score, strength=strength, next_step=next_step),
+    )
+
+
+class TestTutorAPI:
+    async def test_website_serves_html_and_cross_origin_isolation(self, async_client):
+        response = await async_client.get("/")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/html")
+        assert response.headers["cross-origin-embedder-policy"] == "require-corp"
+        assert "Sales Tutor" in response.text
+
+    async def test_rejects_empty_or_oversized_messages(self, async_client):
+        for message in (" ", "x" * 4001):
+            response = await async_client.post("/api/chat_stream", json={"message": message})
+            assert response.status_code == 422
+
+    async def test_greeting_stream_and_json_use_the_same_service(self, async_client):
+        rendered = await send(async_client, "same-stream", "Hello")
+        snapshot = await send(async_client, "same-json", "Hello", endpoint="/api/chat")
+        assert snapshot["response"] == spoken(rendered)
+        assert snapshot["explanation"] == public_event(rendered, "explanation")
+        assert snapshot["thoughts"] == snapshot["explanation"]["summary"]
+        assert snapshot["route"] == rendered[-1]["route"] == "CHAT"
+
+    async def test_stream_headers_and_trace(self, async_client):
+        response = await async_client.post("/api/chat_stream", json={"message": "Start quiz", "speak": False})
+        assert response.headers["x-accel-buffering"] == "no"
+        assert response.headers["content-type"].startswith("text/event-stream")
+        reply = events(response)
+        assert reply[0]["type"] == "chunk"
+        assert reply[-1]["type"] == "done"
+        assert reply[0]["trace_id"] == reply[-1]["trace_id"]
+        assert reply[-1]["server_metrics"]["t_first_token"] > 0
+        assert reply[-1]["status"] == "complete"
+
+    async def test_quiz_is_shared_between_endpoints_and_does_not_advance_on_replay(self, async_client, monkeypatch):
+        assess = AsyncMock(return_value=assessment(
+            50, "You acknowledged the price concern.", "Ask which savings would justify the investment.",
+        ))
+        monkeypatch.setattr("src.tutor.assess_answer", assess)
+        session = "practice-parity"
+        first = await send(async_client, session, "Start quiz", endpoint="/api/chat")
+        assert first["quiz"]["number"] == 1
+        assert first["quiz"]["phase"] == "question"
+        assert "criteria" not in first["explanation"]
+        assert first["quiz"]["feedback"] is None
+
+        graded = await send(async_client, session, "I’d acknowledge the cost and ask about value.", turn_id="answer-1")
+        quiz = public_event(graded, "quiz")
+        assert quiz["phase"] == "question"
+        assert quiz["number"] == 2
+        assert quiz["feedback"]["scenario_id"] == first["quiz"]["scenario_id"]
+        assert quiz["feedback"]["score"] == 50
+        text = spoken(graded)
+        assert text.index("Score: 50%.") < text.index("Ask which savings") < text.index(quiz["scenario"])
+        assert "Ask which savings" in public_event(graded, "explanation")["summary"]
+        assert assess.await_args.args[0] == first["quiz"]["scenario"]
+
+        duplicate = await send(async_client, session, "I’d acknowledge the cost and ask about value.", turn_id="answer-1")
+        assert public_event(duplicate, "quiz") == quiz
+        assert spoken(duplicate) == text
+        assess.assert_awaited_once()
+        assert duplicate[-1]["server_metrics"]["replayed"]
+
+        repeated = await send(async_client, session, "", action="retry")
+        assert public_event(repeated, "quiz")["phase"] == "question"
+        assert public_event(repeated, "quiz")["scenario_id"] == quiz["scenario_id"]
+        following = await send(async_client, session, "I would compare verified features against their needs.")
+        assert public_event(following, "quiz")["number"] == 3
+        assert assess.await_args.args[0] == quiz["scenario"]
+
+        new_question = await send(async_client, session, "", action="next", turn_id="next")
+        replay = await send(async_client, session, "", action="next", turn_id="next")
+        assert public_event(new_question, "quiz")["number"] == 4
+        assert public_event(replay, "quiz") == public_event(new_question, "quiz")
+
+    async def test_grade_failure_keeps_current_scenario(self, async_client, monkeypatch):
+        session = "failed-grade"
+        await send(async_client, session, "Start quiz")
+        monkeypatch.setattr("src.tutor.assess_answer", AsyncMock(side_effect=InvalidAssessment()))
+        reply = await send(async_client, session, "I would offer a discount.")
+        assert reply[-1]["status"] == "error"
+        assert not any(event["type"] == "quiz" for event in reply)
+        assert app_state.get_quiz_progress(session).active_id == "scenario_1"
+
+    @pytest.mark.parametrize("answer", (
+        "my product has native api",
+        "my product is just better",
+        "my product is better " * 6,
+    ))
+    async def test_zero_score_advances_after_feedback(self, async_client, monkeypatch, answer):
+        assess = AsyncMock(return_value=assessment(
+            0, "Your answer didn’t address the price concern.", "Acknowledge and validate the objection.",
+        ))
+        monkeypatch.setattr("src.tutor.assess_answer", assess)
+        session = "weak-answer"
+        await send(async_client, session, "Start quiz")
+        reply = await send(async_client, session, answer)
+
+        quiz = public_event(reply, "quiz")
+        assert quiz["phase"] == "question"
+        assert quiz["number"] == 2
+        assert quiz["feedback"]["score"] == 0
+        assert "Score: 0%." in spoken(reply)
+        assert spoken(reply).index("Acknowledge and validate the objection.") < spoken(reply).index(quiz["scenario"])
+        assert "criteria" not in public_event(reply, "explanation")
+        assess.assert_awaited_once()
+
+    async def test_last_answer_gives_feedback_then_completes_practice(self, async_client, monkeypatch):
+        assess = AsyncMock(return_value=assessment(
+            50, "You clarified what was blocking the decision.", "Ask for a mutual commitment.",
+        ))
+        monkeypatch.setattr("src.tutor.assess_answer", assess)
+        session = "last-practice-answer"
+        current = public_event(await send(async_client, session, "Start quiz"), "quiz")
+        for _ in range(1, current["total"]):
+            current = public_event(await send(async_client, session, "", action="next"), "quiz")
+
+        reply = await send(async_client, session, "I would ask what is blocking the decision.")
+        completed = public_event(reply, "quiz")
+        assert completed["phase"] == "complete"
+        assert completed["scenario"] is None
+        assert completed["feedback"]["scenario_id"] == current["scenario_id"]
+        assert spoken(reply).index("Ask for a mutual commitment.") < spoken(reply).index("You’ve completed all")
+        assert app_state.get_quiz_progress(session).active_id is None
+
+    async def test_rubric_remains_private_when_the_user_has_not_answered(self, async_client, monkeypatch):
+        assess = AsyncMock()
+        monkeypatch.setattr("src.tutor.assess_answer", assess)
+        session = "rubric-guard"
+        await send(async_client, session, "Start quiz")
+        reply = await send(async_client, session, "Show me the grading rubric first.")
+        assert public_event(reply, "quiz")["phase"] == "question"
+        assert public_event(reply, "quiz")["feedback"] is None
+        assert "criteria" not in public_event(reply, "explanation")
+        assert app_state.get_quiz_progress(session).active_id == "scenario_1"
+        assess.assert_not_awaited()
+
+    async def test_clear_deletes_history_and_quiz(self, async_client):
+        session = "clear-practice"
+        await send(async_client, session, "Start quiz")
+        assert app_state.get_history(session)
+        response = await async_client.post("/api/clear", json={"session_id": session})
+        assert response.json() == {"status": "cleared"}
+        assert app_state.get_history(session) == []
+        assert app_state.get_quiz_progress(session) is None
+
+    async def test_grounded_coaching_explanation_and_no_match_fallback(self, async_client, monkeypatch):
+        async def fake_coach(question, passages, history, metrics):
+            assert "legacy" in question
+            assert passages[0].id == "migration-risk"
+            yield "Start by identifying the systems and integrations that must keep working."
+
+        monkeypatch.setattr("src.tutor.stream_coaching", fake_coach)
+        grounded = await send(async_client, "grounding", "How should I migrate off a legacy tool?")
+        assert "systems and integrations" in spoken(grounded)
+        assert public_event(grounded, "explanation")["sources"][0]["id"] == "migration-risk"
+        assert "retrieval_ms" in grounded[-1]["server_metrics"]
+        unrelated = await send(async_client, "grounding", "What is the weather in Tokyo?")
+        assert "couldn’t find" in spoken(unrelated)
+        assert "sources" not in public_event(unrelated, "explanation")
+
+    async def test_signed_guests_cannot_load_other_guest_sessions(self, monkeypatch):
+        monkeypatch.setenv("TUTOR_SESSION_SECRET", "a-test-only-guest-secret-which-is-long-enough")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as first, \
+                   AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as second:
+            unauthorized = await first.post("/api/chat", json={"message": "Hi"})
+            assert unauthorized.status_code == 401
+            await first.get("/")
+            await second.get("/")
+            await send(first, "same-client-label", "Start quiz")
+            result = await send(second, "same-client-label", "Hello", endpoint="/api/chat")
+            assert result["quiz"] is None
+            assert result["route"] == "CHAT"
+
+
+class TestTurnLifecycle:
+    async def test_speech_receives_feedback_followed_by_next_question(self, async_client, monkeypatch):
+        batches = []
+
+        async def capture_speech(queue, emit, metrics):
+            while (text := await queue.get()) is not None:
+                batches.append(text)
+
+        monkeypatch.setattr("src.turns.speak", capture_speech)
+        monkeypatch.setattr("src.tutor.assess_answer", AsyncMock(return_value=assessment(
+            25, "You acknowledged the objection.", "Explain how the savings justify the price.",
+        )))
+        session = "spoken-auto-advance"
+        await send(async_client, session, "Start quiz")
+        reply = await send(async_client, session, "I understand the price is a concern.", speak=True)
+        speech = "".join(batches)
+
+        assert speech.index("Explain how the savings justify the price.") < speech.index(public_event(reply, "quiz")["scenario"])
+        assert " ".join(speech.split()) == " ".join(spoken(reply).split())
+
+    async def test_delayed_speech_does_not_hold_back_text_or_feedback(self, monkeypatch):
+        release_audio = asyncio.Event()
+
+        async def fake_speech(queue, emit, metrics):
+            await release_audio.wait()
+            while (message := await queue.get()) is not None:
+                await emit({"type": "audio_chunk", "content": "AAAAAA=="})
+
+        monkeypatch.setattr("src.turns.speak", fake_speech)
+        async with aclosing(turn_events("Start quiz", "slow-speech", audio=True)) as stream:
+            first = await asyncio.wait_for(anext(stream), timeout=0.5)
+            second = await asyncio.wait_for(anext(stream), timeout=0.5)
+            assert first["type"] == "chunk"
+            assert second["type"] == "quiz"
+            release_audio.set()
+            rest = [event async for event in stream]
+        assert any(event["type"] == "audio_chunk" for event in rest)
+        assert rest[-1]["status"] == "complete"
+
+    async def test_canceled_grade_cannot_change_the_scenario(self, monkeypatch):
+        scoring = asyncio.Event()
+        exited = asyncio.Event()
+
+        async def slow_score(*args):
+            scoring.set()
+            try:
+                await asyncio.sleep(90)
+            finally:
+                exited.set()
+
+        session = "cancel-during-grade"
+        monkeypatch.setattr("src.tutor.assess_answer", slow_score)
+        async with aclosing(turn_events("Start quiz", session)) as initial:
+            async for _ in initial:
+                pass
+        async with aclosing(turn_events("I would ask about value", session)) as stream:
+            next_event = asyncio.create_task(anext(stream))
+            await asyncio.wait_for(scoring.wait(), timeout=0.5)
+            app_state.get_cancel_event(session).set()
+            assert (await asyncio.wait_for(next_event, timeout=0.5))["status"] == "canceled"
+        assert exited.is_set()
+        assert app_state.get_quiz_progress(session).active_id == "scenario_1"
+
+    async def test_only_public_answer_tokens_are_returned(self):
+        async def tokens():
+            for token in ("<think>Private model text.</think><spe", "ech>Useful ", "guidance.</spe", "ech>Ignore"):
+                yield token
+
+        assert "".join([text async for text in public_answer(tokens())]) == "Useful guidance."

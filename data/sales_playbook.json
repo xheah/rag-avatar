@@ -1,0 +1,62 @@
+[
+  {
+    "id": "price-objection",
+    "title": "Responding to a price objection",
+    "keywords": "price cost expensive cheaper discount pricing value premium return on investment ROI",
+    "text": "Acknowledge that price matters. Ask what the prospect is comparing and which result would justify the investment. Compare total cost over the same period, including implementation, maintenance, support, and the cost of doing nothing. Use the prospect’s own numbers and mark assumptions when estimating return on investment. Discuss a smaller scope or discount only after you have clarified the value and the real constraint."
+  },
+  {
+    "id": "budget-timing",
+    "title": "Separating budget from timing",
+    "keywords": "budget funding fiscal quarter next year six months delayed procurement no budget urgency",
+    "text": "Ask whether the prospect would move ahead if funding were available. Find out which budget cycle, approval, or business event controls the timeline. If the problem has low urgency, explore the impact of waiting. If timing is fixed, agree on a concrete follow-up tied to the budget process. Offer a smaller pilot or phased scope if your team can support it."
+  },
+  {
+    "id": "competitor-comparison",
+    "title": "Comparing competitors fairly",
+    "keywords": "competitor competing alternative vendor compare differentiate differentiation feature matrix",
+    "text": "Ask which criteria are most important to the prospect. Compare verified capabilities against those criteria and connect each relevant difference to an outcome the prospect cares about. Distinguish a verified gap from a question to investigate. Avoid disparaging the competitor and offer a focused demonstration or reference if it would resolve uncertainty."
+  },
+  {
+    "id": "internal-approval",
+    "title": "Helping a buyer get internal approval",
+    "keywords": "manager boss approval stakeholder champion economic buyer business case executive signoff one pager",
+    "text": "First confirm that the current contact sees enough value to recommend the purchase. Ask who approves the decision and which questions they are likely to ask. Offer a short business case with the problem, expected outcome, assumptions, and requested decision. Offer to attend the approval conversation if helpful. Agree on who does what and when you will check in."
+  },
+  {
+    "id": "migration-risk",
+    "title": "Reducing migration risk",
+    "keywords": "migration migrate legacy switch switching integration onboarding rollout downtime cutover data rollback",
+    "text": "Acknowledge that changing a critical system brings real risk. Ask which integrations, data, users, and downtime constraints are most important. Propose a small migration test with agreed success criteria, then map a phased cutover and rollback plan. Confirm available onboarding and data migration support with your team. Use an approved case study with a similar starting point when one is available."
+  },
+  {
+    "id": "discovery",
+    "title": "Running a discovery conversation",
+    "keywords": "discovery qualification pain point prospect needs questions SPIN workflow problem impact",
+    "text": "Start with the buyer’s workflow, goal, and recent example of the problem. Explore the effect on time, cost, or risk and how the buyer measures success. Ask why the issue is worth addressing now. Summarize what you heard and confirm it before presenting a solution. Finish by agreeing on the most useful next step."
+  },
+  {
+    "id": "pilot-success",
+    "title": "Agreeing on a pilot and success criteria",
+    "keywords": "pilot trial proof concept POC demonstration demo metrics success criteria evaluation sample",
+    "text": "Choose a narrow real workflow that represents the purchase decision. Agree on the starting baseline, target measure, length of the pilot, responsible people, and data access. Schedule a review before the pilot begins and state which results would support moving forward. Document any remaining questions separately from the pass criteria."
+  },
+  {
+    "id": "security-review",
+    "title": "Handling a security or procurement review",
+    "keywords": "security privacy compliance certification SOC GDPR procurement legal questionnaire vendor review",
+    "text": "Ask the buyer for the requirements, reviewer, and due date. Share the current approved security documentation and route open questions to the responsible team. Confirm which items are required for purchase. When a certification, contractual term, or data handling detail is uncertain, log the question and agree on when you can return with a verified answer."
+  },
+  {
+    "id": "follow-up",
+    "title": "Writing a useful follow-up",
+    "keywords": "follow-up followup follow up ghosting no response email next step meeting recap summarize",
+    "text": "Recap the buyer’s stated problem and the outcome they want. Include the material you promised, the next action, its owner, and the date. If the buyer has gone quiet, make one low-effort request and give them a graceful way to pause the conversation. Tie reminders to a date or decision the buyer mentioned."
+  },
+  {
+    "id": "negotiation",
+    "title": "Negotiating scope and terms",
+    "keywords": "negotiation negotiate concession discount contract payment terms price counteroffer scope",
+    "text": "Clarify which term is blocking the decision and why. Explore changes to scope, contract length, or timing before agreeing to a concession. Link any concession to a mutual commitment, and verify which terms you are authorized to offer. Summarize agreed and open terms before moving the proposal forward."
+  }
+]

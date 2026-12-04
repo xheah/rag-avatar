@@ -4,15 +4,12 @@ import riveFallbackWasm from '@rive-app/canvas-lite/rive_fallback.wasm?url';
 import portrait from '../../rive-avatar/nathan.svg?url';
 import { createNathanMotion, NATHAN_CONTROLS } from './nathanMotion';
 
-export function NathanAvatar({ viseme = 'IDLE', speaking = false, articulation }) {
+export function NathanAvatar({ sampleSpeech }) {
   const canvasRef = useRef(null);
   const [ready, setReady] = useState(false);
 
-  const sample = useEffectEvent((motion, dt, reducedMotion) => motion.step(dt, {
-    speaking,
-    viseme: articulation?.current.shape ?? viseme,
-    upcoming: articulation?.current.upcoming,
-    anticipation: articulation?.current.anticipation,
+  const sample = useEffectEvent((motion, dt, displayTime, reducedMotion) => motion.step(dt, {
+    mouth: sampleSpeech?.(displayTime),
     reducedMotion,
   }));
 
@@ -86,7 +83,7 @@ export function NathanAvatar({ viseme = 'IDLE', speaking = false, articulation }
           if (!active) return;
           const model = rive.viewModelInstance;
           const found = Object.fromEntries(Object.keys(NATHAN_CONTROLS).map(key => [key, model?.number(key)]));
-          if (Object.values(found).some(value => !value)) return;
+          if (!found.mouthOpen || !found.mouthWidth || !found.eyeOpen) return;
           properties = found;
           const resize = () => rive.resizeDrawingSurfaceToCanvas(Math.min(window.devicePixelRatio || 1, 2));
           resize();
@@ -101,10 +98,15 @@ export function NathanAvatar({ viseme = 'IDLE', speaking = false, articulation }
         onAdvance: () => {
           if (!active || !properties) return;
           const now = performance.now();
-          const pose = sample(motion, lastFrame === undefined ? 1 / 60 : (now - lastFrame) / 1000, reducedMotion.matches);
+          const frameMs = lastFrame === undefined ? 1000 / 60 : now - lastFrame;
+          // This callback runs after Rive advances its bindings. The values
+          // written here are applied on the following frame.
+          const displayTime = now + Math.max(8, Math.min(frameMs, 34));
+          const pose = sample(motion, frameMs / 1000, displayTime, reducedMotion.matches);
           lastFrame = now;
           for (const key in pose) {
-            if (Math.abs(properties[key].value - pose[key]) > 0.0005) properties[key].value = pose[key];
+            const property = properties[key];
+            if (property && Math.abs(property.value - pose[key]) > 0.0005) property.value = pose[key];
           }
           if (!painted && probe && probeFrame === undefined && now - lastProbe >= 50) {
             lastProbe = now;

@@ -215,6 +215,44 @@ class TestGenerateRagResponseV4:
 class TestGenerateRagResponseV4Stream:
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("mode", ["grade", "speech-only", "coach"])
+    @patch("src.llm.prompts.get_async_llm_client")
+    async def test_tutor_uses_original_instructions(self, mock_get_client, mode):
+        from src.llm.prompts import QUIZ_GRADING_INSTRUCTION, QUIZ_STREAM_INSTRUCTION
+        from src.llm.tutor import assess_answer, stream_coaching
+        from src.vectorstore.playbook import Passage
+
+        text = "Score: 0%. Acknowledge the price concern."
+        parts = ["<thought>Private text.</thought><spe", f"ech>{text}</spe", "ech>"]
+        if mode == "grade":
+            parts.append('<quiz>{"scenario":null,"feedback":{"score":0,"strength":"You replied.",'
+                         '"next_step":"Acknowledge the price concern."}}</quiz>')
+
+        async def chunks():
+            for chunk in _make_stream_chunks(parts):
+                yield chunk
+
+        stream = MagicMock()
+        stream.__aenter__.return_value = stream
+        stream.__aiter__ = lambda _: chunks()
+        create = AsyncMock(return_value=stream)
+        mock_get_client.return_value.chat.completions.create = create
+
+        if mode == "coach":
+            source = Passage(id="price", title="Pricing", text="Start with value.", keywords="price")
+            reply = "".join([part async for part in stream_coaching("How do I handle price objections?", [source], [])])
+            expected_prompt = QUIZ_STREAM_INSTRUCTION
+        else:
+            result = await assess_answer("Too expensive?", "Question: Too expensive? Rubric/Key Points: 1. Clarify.", "Try us.")
+            reply = result.speech
+            assert (result.feedback.score if result.feedback else None) == (0 if mode == "grade" else None)
+            expected_prompt = QUIZ_GRADING_INSTRUCTION
+
+        assert reply == text
+        assert create.await_args.kwargs["messages"][0] == {"role": "system", "content": expected_prompt}
+        assert "response_format" not in create.await_args.kwargs
+
+    @pytest.mark.asyncio
     @patch("src.llm.prompts.get_async_llm_client")
     async def test_yields_string_chunks(self, mock_get_client):
         chunks = _make_stream_chunks(["<thought>", "ok", "</thought>", "<speech>", "Hello", "</speech>"])

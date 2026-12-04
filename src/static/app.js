@@ -9,6 +9,7 @@ const status = document.getElementById('status');
 const chatError = document.getElementById('chat-error');
 const themeButton = document.getElementById('toggle-theme');
 const REPLY_TIMEOUT_MS = 25000;
+const sessionId = crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-');
 let busy = false;
 let theme = readTheme();
 applyTheme(theme);
@@ -19,7 +20,7 @@ themeButton.addEventListener('click', () => {
   themeButton.textContent = themeAction(theme);
 });
 
-function appendMessage(speaker, text) {
+function appendMessage(speaker, text, explanation) {
   const shouldFollow = speaker === 'You'
     || chatHistory.scrollHeight - chatHistory.scrollTop - chatHistory.clientHeight < 64;
   const message = document.createElement('article');
@@ -28,6 +29,20 @@ function appendMessage(speaker, text) {
 
   const body = document.createElement('div');
   body.className = 'message-body';
+  if (explanation?.summary) {
+    const details = document.createElement('details');
+    const label = document.createElement('summary');
+    label.textContent = 'Thinking';
+    const description = document.createElement('p');
+    description.textContent = explanation.summary;
+    details.append(label, description);
+    for (const item of [...(explanation.criteria ?? []), ...(explanation.sources ?? [])]) {
+      const evidence = document.createElement('p');
+      evidence.textContent = item.title ? `${item.title}. ${item.excerpt}` : `${item.met ? 'Met' : 'Missed'} ${item.text}`;
+      details.append(evidence);
+    }
+    body.append(details);
+  }
   const copy = document.createElement('p');
   copy.className = 'message-copy message-copy--plain';
   copy.textContent = text;
@@ -59,13 +74,13 @@ async function sendMessage(text) {
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, session_id: 'demo_user' }),
+      body: JSON.stringify({ message: text, session_id: sessionId }),
       signal: controller.signal,
     });
     if (!response.ok) throw new Error('Request failed');
     const data = await response.json();
     if (data.error || !data.response?.trim()) throw new Error('No tutor reply');
-    appendMessage('Tutor', data.response);
+    appendMessage('Tutor', data.response, data.explanation);
   } catch {
     chatError.hidden = false;
     chatError.textContent = controller.signal.aborted

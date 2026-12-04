@@ -1,0 +1,8 @@
+[
+  "favicon.svg",
+  "nathan.riv",
+  "ort-wasm-simd-threaded.mjs",
+  "ort-wasm-simd-threaded.wasm",
+  "silero_vad_v5.onnx",
+  "vad.worklet.bundle.min.js"
+]

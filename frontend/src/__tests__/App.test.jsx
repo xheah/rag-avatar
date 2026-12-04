@@ -37,6 +37,9 @@ vi.mock('lucide-react', () => ({
   BrainCircuit: () => <span aria-label="brain">🧠</span>,
   Mic: props => <span {...props} data-testid="mic-icon" />,
   MicOff: props => <span {...props} data-testid="micoff-icon" />,
+  Volume2: () => <span />,
+  VolumeX: () => <span />,
+  ChevronDown: () => <span />,
   Bot: () => <span />,
   Sparkles: () => <span />,
 }));
@@ -58,9 +61,13 @@ vi.mock('react-markdown', () => ({
 }));
 
 // 4. Avatar components — lightweight stubs
+const avatarSpeech = vi.hoisted(() => ({ sample: null }));
 vi.mock('../components/CartoonAvatar', () => ({
   CartoonAvatar: () => <div data-testid="cartoon-avatar" />,
-  PhotorealisticAvatar: ({ viseme }) => <div data-testid="photo-avatar" data-viseme={viseme} />,
+  PhotorealisticAvatar: ({ sampleSpeech }) => {
+    avatarSpeech.sample = sampleSpeech;
+    return <div data-testid="photo-avatar" />;
+  },
 }));
 
 // 5. Browser APIs unavailable in jsdom
@@ -81,6 +88,7 @@ class FakeAudioContext {
       duration: (_len ?? 441) / (_sr ?? 44100),
     };
   }
+  getOutputTimestamp() { return { contextTime: this.currentTime, performanceTime: performance.now() }; }
   createBufferSource() {
     const source = { context: this, buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() };
     audioSources.push(source);
@@ -198,6 +206,7 @@ async function importApp() {
 beforeEach(() => {
   audioSources.length = 0;
   localStorage.removeItem('sales-tutor-theme');
+  localStorage.removeItem('sales-tutor-spoken-replies');
   if (typeof Element !== 'undefined') {
     Element.prototype.scrollIntoView = () => {};
   }
@@ -371,12 +380,22 @@ describe('App — SSE event handling', () => {
     expect(screen.getByText('The next reply.')).toBeInTheDocument();
   });
 
-  it('shows the spoken quiz reply without adding a second message from quiz metadata', async () => {
+  it('uses the original message bubbles with an expandable explanation on the tutor reply', async () => {
+    const feedback = 'Your score is 75 percent. You acknowledged the budget. Ask how they measure value.';
+    const question = 'How would you handle a discount request?';
+    const reply = `${feedback}\n\nNext scenario. ${question}`;
     setupFetch([
-      { type: 'chunk', content: '<speech>Score: 75%. How would you handle a discount request?</speech>' },
+      { type: 'chunk', format: 'text', content: reply },
       { type: 'quiz', content: {
-        scenario: 'How would you handle a discount request?',
+        scenario: question,
+        phase: 'question',
+        number: 2,
+        total: 10,
         feedback: { score: 75, strength: 'You acknowledged the budget.', next_step: 'Ask how they measure value.' },
+      } },
+      { type: 'explanation', content: {
+        summary: 'You met three of four criteria.',
+        criteria: [{ text: 'Acknowledge the concern.', met: true }],
       } },
     ]);
     const App = await importApp();
@@ -384,11 +403,24 @@ describe('App — SSE event handling', () => {
 
     await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'I would ask about the budget.');
     const log = screen.getByRole('log', { name: 'Chat messages' });
-    expect(Array.from(log.children, message => message.textContent)).toEqual([
-      'I would ask about the budget.',
-      'Score: 75%. How would you handle a discount request?',
-    ]);
-    expect(screen.queryByText('You acknowledged the budget.')).not.toBeInTheDocument();
+    expect(log.children).toHaveLength(2);
+    const userBody = screen.getByRole('article', { name: 'You' }).firstElementChild;
+    const tutorBody = screen.getByRole('article', { name: 'Tutor' }).firstElementChild;
+    expect(Array.from(userBody.children, node => node.tagName)).toEqual(['P']);
+    expect(userBody.firstElementChild).toHaveClass('message-copy', 'message-copy--plain');
+    expect(Array.from(tutorBody.children, node => node.tagName)).toEqual(['DETAILS', 'DIV']);
+    expect(tutorBody.lastElementChild).toHaveClass('message-copy');
+    expect(tutorBody.lastElementChild).toHaveTextContent(`${feedback} Next scenario. ${question}`);
+    expect(screen.getByRole('heading', { name: 'Scenario 2 of 10' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Skip scenario' })).toBeVisible();
+    const summary = screen.getByText('Thinking');
+    const details = summary.closest('details');
+    expect(details).not.toHaveAttribute('open');
+    await act(async () => { fireEvent.click(summary); });
+    expect(details).toHaveAttribute('open');
+    expect(screen.getByText('You met three of four criteria.')).toBeVisible();
+    await act(async () => { fireEvent.click(summary); });
+    expect(details).not.toHaveAttribute('open');
   });
 
   it('moves the mouth with audio outside the available phoneme timings', async () => {
@@ -403,18 +435,16 @@ describe('App — SSE event handling', () => {
     render(<App />);
 
     await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Hello');
-    const avatar = screen.getByTestId('photo-avatar');
-    const { context } = audioSources.at(-1);
-    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'AH'));
-
-    context.currentTime = 0.15;
-    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'TH'));
-
-    context.currentTime = 0.22;
-    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'AH'));
-
-    context.currentTime = 0.4;
-    await waitFor(() => expect(avatar).toHaveAttribute('data-viseme', 'IDLE'));
+    const { context, start } = audioSources.at(-1);
+    const first = start.mock.calls[0][0];
+    const mouth = offset => {
+      context.currentTime = first + offset;
+      return avatarSpeech.sample(performance.now());
+    };
+    expect(mouth(0.05).mouthOpen).toBeGreaterThan(0.65);
+    expect(mouth(0.15)).toEqual({ mouthOpen: 0.26, mouthWidth: 0.76 });
+    expect(mouth(0.225).mouthOpen).toBeGreaterThan(0.46);
+    expect(mouth(0.4).mouthOpen).toBe(0);
   });
 
   it('shows live transcription, submits speech, and lets another utterance interrupt audio', async () => {
@@ -444,12 +474,38 @@ describe('App — SSE event handling', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
     expect(screen.getByLabelText('Live transcript')).toHaveTextContent('Start');
     await act(async () => { transcript('Start quiz', true); });
-    expect(screen.getByText('Start quiz')).toBeInTheDocument();
+    expect(screen.getByRole('log')).toHaveTextContent('Start quiz');
     expect(screen.getByRole('status')).toHaveTextContent('Speaking');
 
     await act(async () => { MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
     expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
+  });
+
+  it('sends the same turn ID when retrying and keeps the original user message', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(makeFakeStream([{ type: 'error', message: 'Try again.' }]))
+      .mockResolvedValueOnce(makeFakeStream([{ type: 'chunk', format: 'text', content: 'The reply.' }]));
+    const App = await importApp();
+    render(<App />);
+    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'My answer');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry reply' })); });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).turn_id)
+      .toBe(JSON.parse(fetchSpy.mock.calls[1][1].body).turn_id);
+    expect(screen.getAllByText('My answer')).toHaveLength(1);
+    expect(screen.getByText('The reply.')).toBeVisible();
+  });
+
+  it('lets users send a text-only turn with spoken replies turned off', async () => {
+    const fetchSpy = setupFetch([{ type: 'chunk', format: 'text', content: 'A silent reply.' }]);
+    const App = await importApp();
+    render(<App />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spoken replies' })); });
+    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Quiet practice');
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).speak).toBe(false);
+    expect(screen.getByText('A silent reply.')).toBeVisible();
+    expect(screen.queryByText('Audio unavailable for this reply.')).toBeNull();
   });
 
   it('shows a stream error and accepts another message', async () => {
