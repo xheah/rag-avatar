@@ -70,7 +70,7 @@ vi.mock('../components/CartoonAvatar', () => ({
   },
 }));
 
-const simli = vi.hoisted(() => ({ client: null, start: null }));
+const simli = vi.hoisted(() => ({ client: null, start: null, level: 0 }));
 vi.mock('simli-client', () => ({
   LogLevel: { ERROR: 2 },
   SimliClient: class {
@@ -103,9 +103,18 @@ class FakeAudioContext {
     return {
       getChannelData: () => buf,
       duration: (_len ?? 441) / (_sr ?? 44100),
+      sampleRate: _sr,
     };
   }
   getOutputTimestamp() { return { contextTime: this.currentTime, performanceTime: performance.now() }; }
+  createMediaStreamSource() { return { connect: vi.fn(), disconnect: vi.fn() }; }
+  createGain() { return { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1 } }; }
+  createAnalyser() {
+    return {
+      connect: vi.fn(), disconnect: vi.fn(),
+      getFloatTimeDomainData: samples => samples.fill(simli.level),
+    };
+  }
   createBufferSource() {
     const source = { context: this, buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() };
     audioSources.push(source);
@@ -209,41 +218,47 @@ function setupFetch(extraEvents = [], videoToken = null) {
 }
 
 describe('Video avatar', () => {
-  it('routes speech only to Simli, clears it on interrupt, and returns to Rive when disconnected', async () => {
+  it('uses Simli for sync and plays the original audio locally, including after a disconnect', async () => {
+    const samples = new Float32Array(441).fill(0.25);
     const fetchSpy = setupFetch([
       { type: 'chunk', format: 'text', content: 'How would you handle this objection?' },
-      { type: 'audio_chunk', content: 'AQACAA==', encoding: 'pcm_s16le', sample_rate: 16000 },
+      {
+        type: 'audio_chunk', content: Buffer.from(samples.buffer).toString('base64'),
+        encoding: 'pcm_f32le', sample_rate: 44100,
+      },
     ], 'short-lived-token');
     const App = await importApp();
-    render(<App />);
+    const { container } = render(<App />);
+    const remoteAudio = container.querySelector('audio');
+    remoteAudio.srcObject = { getAudioTracks: () => [{}] };
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
     expect(await screen.findByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
     const client = simli.client;
     expect(client.token).toBe('short-lived-token');
     const input = screen.getByRole('textbox', { name: 'Your response' });
     await sendViaEnter(input, 'Start quiz');
-    expect(client.sendAudioData).toHaveBeenCalledWith(Uint8Array.of(1, 0, 2, 0));
+    expect(client.sendAudioData).toHaveBeenCalledWith(Uint8Array.from({ length: 320 }, (_, i) => i % 2 ? 32 : 0));
     expect(audioSources).toHaveLength(0);
-    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body).speech_format).toBe('video');
-    await act(async () => client.events.speaking());
+    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body)).not.toHaveProperty('speech_format');
+    expect(remoteAudio.muted).toBe(true);
+    simli.level = 0.2;
+    await screen.findByRole('button', { name: 'Stop reply' });
+    const source = audioSources.at(-1);
+    expect(source.buffer.sampleRate).toBe(44100);
+    expect(source.buffer.getChannelData()).toEqual(samples);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop reply' })));
     expect(client.ClearBuffer).toHaveBeenCalledOnce();
+    expect(source.stop).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent('Ready');
 
+    simli.level = 0;
     await sendViaEnter(input, 'Try again');
-    await act(async () => {
-      client.events.speaking();
-      client.events.silent();
-    });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Ready'));
-    expect(client.ClearBuffer).toHaveBeenCalledOnce();
-
+    expect(audioSources).toHaveLength(1);
     await act(async () => client.events.stop());
     expect(client.stop).toHaveBeenCalledOnce();
     expect(screen.getByTestId('photo-avatar')).toBeVisible();
-    await sendViaEnter(input, 'Next scenario');
-    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body)).not.toHaveProperty('speech_format');
-    expect(audioSources).toHaveLength(1);
+    expect(audioSources).toHaveLength(2);
+    expect(audioSources.at(-1).buffer.getChannelData()).toEqual(samples);
   });
 
   it('keeps Rive available when Simli is not configured', async () => {

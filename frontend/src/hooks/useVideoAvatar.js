@@ -48,7 +48,7 @@ export function useVideoAvatar() {
     setMode('rive');
     setNotice(message);
     setNeedsPlay(false);
-    session.playback?.lost();
+    session.onLost?.();
   }, []);
 
   useEffect(() => () => {
@@ -99,10 +99,11 @@ export function useVideoAvatar() {
       video: video.current,
       audio: audio.current,
       ready: false,
-      playback: null,
+      onLost: null,
     };
     current.current = session;
     session.audio.muted = true;
+    session.audio.volume = 0;
     setNotice('');
     setMode('connecting');
     const fail = message => close(session, message);
@@ -138,8 +139,6 @@ export function useVideoAvatar() {
       if (current.current !== session) return;
       const client = new SimliClient(token, session.video, session.audio, null, LogLevel.ERROR);
       session.client = client;
-      client.on('speaking', () => session.playback?.speaking());
-      client.on('silent', () => session.playback?.silent());
       client.on('error', reason => session.ready ? session.fail() : fail(startupMessage(reason)));
       client.on('stop', session.fail);
       client.on('connection_info', () => {

@@ -3,13 +3,12 @@ import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { TutorMessage } from './components/TutorMessage';
 import { appendPhonemeCues, audioTimeAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
+import { createSimliPcm, simliLeadIn, watchSimliOnset } from './components/simliAudio';
 import { useVideoAvatar } from './hooks/useVideoAvatar';
 import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
 const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
-const VIDEO_AUDIO_RATE = 16000;
-const VIDEO_PLAYOUT_GRACE_MS = 3000;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
 
 function reportTurn(turn) {
@@ -68,12 +67,13 @@ function closeVoiceConnection(connection) {
 
 function stopReplyAudio(turn) {
   clearTimeout(turn.playbackTimer);
+  turn.stopVideoClock?.();
+  turn.pendingAudio.length = 0;
   const video = turn.video;
   if (video) {
     turn.video = null;
-    video.playback = null;
-    video.audio.muted = true;
-    if (turn.videoStartedAt !== undefined) {
+    video.onLost = null;
+    if (turn.sentVideoAudio) {
       try {
         video.client.ClearBuffer();
       } catch {
@@ -151,13 +151,14 @@ function App() {
     if (activeReply.current !== turn) return;
     clearTimeout(turn.playbackTimer);
     cancelAnimationFrame(turn.textFrame);
+    if (turn.video) turn.video.onLost = null;
     activeReply.current = null;
     setReplyState('idle');
     reportTurn(turn);
   }, []);
 
   const finishPlayback = useCallback(turn => {
-    if (activeReply.current !== turn || turn.video || turn.sources.size) return;
+    if (activeReply.current !== turn || turn.pendingAudio.length || turn.sources.size) return;
     clearTimeout(turn.playbackTimer);
     const settle = () => {
       if (activeReply.current !== turn || turn.sources.size) return;
@@ -179,9 +180,9 @@ function App() {
   const cancelReply = useCallback(() => {
     const turn = activeReply.current;
     if (!turn) return;
-    finishReply(turn);
     turn.controller.abort();
     stopReplyAudio(turn);
+    finishReply(turn);
     if (!turn.streamFinished) setChatFeedback({ message: 'Reply canceled.' });
   }, [finishReply]);
 
@@ -189,14 +190,16 @@ function App() {
     if (!text.trim() || activeReply.current || clearPending.current) return;
     const action = options.action ?? (askRef.current ? 'ask' : 'auto');
     const speak = spokenRef.current;
-    const videoSession = speak && videoAvatar.current?.ready ? videoAvatar.current : null;
+    const audio = speak ? prepareAudio() : null;
+    const videoSession = audio && videoAvatar.current?.ready ? videoAvatar.current : null;
     const id = options.id ?? ++nextTurnId.current;
     const clientId = options.clientId ?? `${sessionId}-${id}`;
     const turn = {
       id,
       controller: new AbortController(),
-      audio: speak ? prepareAudio() : null,
+      audio,
       video: videoSession,
+      pendingAudio: [],
       input: options.input ?? 'text',
       startedAt: performance.now(),
       speechFinalMs: options.speechFinalMs,
@@ -209,42 +212,58 @@ function App() {
       streamFinished: false,
     };
     activeReply.current = turn;
-    const settleVideo = () => {
-      if (activeReply.current !== turn || !turn.video || !turn.streamFinished) return;
-      clearTimeout(turn.playbackTimer);
-      const remaining = Math.max(0, (turn.videoEnd ?? 0) - performance.now());
-      if (turn.videoStartedAt === undefined || turn.videoSilent) {
-        turn.playbackTimer = setTimeout(() => {
-          turn.video.playback = null;
-          turn.video = null;
-          finishPlayback(turn);
-        }, turn.videoSilent ? remaining + 150 : 0);
-      } else {
-        turn.playbackTimer = setTimeout(() => turn.video?.fail(), remaining + VIDEO_PLAYOUT_GRACE_MS);
+    const playAudio = (samples, rate, preroll = SPEECH_PREROLL_SECONDS) => {
+      const audioBuffer = turn.audio.createBuffer(1, samples.length, rate);
+      audioBuffer.getChannelData(0).set(samples);
+      const source = turn.audio.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(turn.audio.destination);
+
+      const now = turn.audio.currentTime;
+      const start = turn.audioEnd > now ? turn.audioEnd : now + preroll;
+      if (turn.audioChunks.length && turn.audioEnd < now) turn.underruns++;
+      const chunk = createSpeechChunk(start, turn.mediaDuration, samples, rate);
+      if (turn.firstAudioMs === undefined) {
+        const firstVoice = chunk.levels.findIndex(level => level > 0.014);
+        if (firstVoice >= 0) {
+          const at = performance.now();
+          turn.firstAudioMs = at - turn.startedAt
+            + Math.max(0, start + firstVoice * chunk.step - audioTimeAt(turn.audio, at)) * 1000;
+        }
       }
+      source.onended = () => {
+        turn.sources.delete(source);
+        source.disconnect();
+        finishPlayback(turn);
+      };
+      source.start(start);
+      turn.sources.add(source);
+      turn.audioEnd = chunk.end;
+      turn.audioChunks.push(chunk);
+      turn.mediaDuration += audioBuffer.duration;
+      setReplyState('speaking');
+    };
+
+    const startVideoAudio = (synced = false) => {
+      turn.stopVideoClock?.();
+      turn.stopVideoClock = null;
+      const queued = turn.pendingAudio.splice(0);
+      if (activeReply.current !== turn || turn.audio?.state !== 'running') return;
+      turn.playingVideoAudio = true;
+      // The remote onset already includes Cartesia's leading silence.
+      let leadIn = synced ? simliLeadIn(queued) : 0;
+      for (const { samples, rate } of queued) {
+        const skip = Math.min(samples.length, Math.round(leadIn * rate));
+        leadIn = Math.max(0, leadIn - skip / rate);
+        turn.mediaDuration += skip / rate;
+        if (skip < samples.length) playAudio(samples.subarray(skip), rate, synced ? 0 : SPEECH_PREROLL_SECONDS);
+      }
+      finishPlayback(turn);
     };
     if (videoSession) {
-      videoSession.playback = {
-        speaking: () => {
-          if (turn.videoStartedAt === undefined || !spokenRef.current) return;
-          if (turn.firstAudioMs === undefined) {
-            const now = performance.now();
-            turn.firstAudioMs = now - turn.startedAt;
-            turn.videoEnd += now - turn.videoStartedAt;
-          }
-          turn.videoSilent = false;
-          setReplyState('speaking');
-          settleVideo();
-        },
-        silent: () => {
-          if (turn.firstAudioMs === undefined) return;
-          turn.videoSilent = true;
-          settleVideo();
-        },
-        lost: () => {
-          turn.video = null;
-          finishPlayback(turn);
-        },
+      videoSession.onLost = () => {
+        turn.video = null;
+        startVideoAudio();
       };
     }
     followChat.current = true;
@@ -269,7 +288,6 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text, session_id: sessionId, turn_id: clientId, action, speak,
-          ...(videoSession && { speech_format: 'video' }),
         }),
         signal: turn.controller.signal,
       });
@@ -335,65 +353,32 @@ function App() {
             }
           } else if (payload.type === 'audio_unavailable') {
             turn.audioUnavailable = true;
-          } else if (payload.type === 'audio_chunk' && (turn.video || turn.audio?.state === 'running')) {
+          } else if (payload.type === 'audio_chunk' && turn.audio?.state === 'running') {
             try {
-              const bytes = decodeAudio(payload.content);
+              const samples = audioSamples(decodeAudio(payload.content), payload.encoding);
               const rate = payload.sample_rate ?? AUDIO_SAMPLE_RATE;
+              if (!samples.length) continue;
+              const waitForVideo = turn.video && !turn.playingVideoAudio;
+              if (waitForVideo) turn.pendingAudio.push({ samples, rate });
               if (turn.video) {
                 const session = turn.video;
-                if (rate === VIDEO_AUDIO_RATE && payload.encoding === 'pcm_s16le' && bytes.length % 2 === 0) {
-                  try {
-                    const now = performance.now();
-                    session.client.sendAudioData(bytes);
-                    if (turn.videoStartedAt === undefined) {
-                      turn.videoStartedAt = now;
-                      session.audio.muted = false;
-                      if (session.audio.srcObject) void session.audio.play().catch(session.fail);
+                turn.videoPcm ??= createSimliPcm(rate);
+                try {
+                  const pcm = turn.videoPcm(samples);
+                  if (pcm.length) {
+                    session.client.sendAudioData(pcm);
+                    if (!turn.sentVideoAudio) {
+                      turn.sentVideoAudio = true;
+                      turn.stopVideoClock = watchSimliOnset(
+                        turn.audio, session.audio, () => startVideoAudio(true), session.fail,
+                      );
                     }
-                    turn.videoSilent = false;
-                    const duration = bytes.length / (2 * rate);
-                    turn.videoEnd = Math.max(turn.videoEnd ?? 0, now) + duration * 1000;
-                    turn.mediaDuration += duration;
-                    continue;
-                  } catch {
-                    session.fail();
                   }
-                } else {
+                } catch {
                   session.fail();
                 }
               }
-              if (turn.audio?.state !== 'running') continue;
-              const samples = audioSamples(bytes, payload.encoding);
-              const audioBuffer = turn.audio.createBuffer(1, samples.length, rate);
-              audioBuffer.getChannelData(0).set(samples);
-              const source = turn.audio.createBufferSource();
-              source.buffer = audioBuffer;
-              source.connect(turn.audio.destination);
-
-              const now = turn.audio.currentTime;
-              // Prime the first mouth shape when playback starts or resumes after a gap.
-              const start = turn.audioEnd > now ? turn.audioEnd : now + SPEECH_PREROLL_SECONDS;
-              if (turn.audioChunks.length && turn.audioEnd < now) turn.underruns++;
-              const chunk = createSpeechChunk(start, turn.mediaDuration, samples, rate);
-              if (turn.firstAudioMs === undefined) {
-                const firstVoice = chunk.levels.findIndex(level => level > 0.014);
-                if (firstVoice >= 0) {
-                  const at = performance.now();
-                  turn.firstAudioMs = at - turn.startedAt
-                    + Math.max(0, start + firstVoice * chunk.step - audioTimeAt(turn.audio, at)) * 1000;
-                }
-              }
-              source.onended = () => {
-                turn.sources.delete(source);
-                source.disconnect();
-                finishPlayback(turn);
-              };
-              source.start(start);
-              turn.sources.add(source);
-              turn.audioEnd = chunk.end;
-              turn.audioChunks.push(chunk);
-              turn.mediaDuration += audioBuffer.duration;
-              setReplyState('speaking');
+              if (!waitForVideo) playAudio(samples, rate, turn.video ? 0 : SPEECH_PREROLL_SECONDS);
             } catch (error) {
               console.error('Audio playback error', error);
             }
@@ -414,11 +399,12 @@ function App() {
       if (!content) throw new Error('The tutor returned an empty reply. Please try again.');
       cancelAnimationFrame(turn.textFrame);
       publishText();
-      if (spokenRef.current && speak && (turn.audioUnavailable || !turn.mediaDuration)) {
-        setChatFeedback({ message: turn.mediaDuration ? 'Speech stopped. The full reply is in the chat.' : 'Audio unavailable for this reply.' });
+      if (turn.pendingAudio.length && !turn.sentVideoAudio) startVideoAudio();
+      const hasAudio = turn.mediaDuration || turn.pendingAudio.length;
+      if (spokenRef.current && speak && (turn.audioUnavailable || !hasAudio)) {
+        setChatFeedback({ message: hasAudio ? 'Speech stopped. The full reply is in the chat.' : 'Audio unavailable for this reply.' });
       }
-      if (turn.video) settleVideo();
-      else if (!turn.sources.size) finishPlayback(turn);
+      if (!turn.sources.size) finishPlayback(turn);
       else if (turn.audio.state !== 'running') {
         stopReplyAudio(turn);
         setChatFeedback({ message: 'Audio unavailable for this reply.' });
@@ -689,7 +675,10 @@ function App() {
             <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
               onLoadedMetadata={() => void playVideo()} />
             {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech} />}
-            <audio ref={audio} autoPlay />
+            <audio ref={audio} autoPlay muted onVolumeChange={({ currentTarget }) => {
+              if (!currentTarget.muted) currentTarget.muted = true;
+              if (currentTarget.volume !== 0) currentTarget.volume = 0;
+            }} />
           </div>
           <div className="voice-info">
             <div className="voice-heading">

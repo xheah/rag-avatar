@@ -22,7 +22,7 @@ Set `GROQ_API_KEY` for coaching and rubric assessment. Set `CARTESIA_API_KEY` fo
 
 Add `SIMLI_API_KEY` to the backend environment. If you use Proton Pass, add `SIMLI_API_KEY=pass://SHARE_ID/ITEM_ID/FIELD` to your local `.env.pass` using your actual item reference, then restart `./run.sh`. Keep `CARTESIA_API_KEY` configured. Sales Tutor uses Simli’s Daniel preset by default. Set `SIMLI_FACE_ID` to choose another face. Cartesia synthesizes spoken replies in English in both avatar modes.
 
-Click **Try video avatar**, leave **Sound on**, and start a practice turn. Simli receives Cartesia’s synthesized tutor audio and plays it back with the generated video. The Rive avatar is the default and returns if the video connection fails or expires. **Use Rive avatar** ends the video session. Each video session is capped at five minutes with a one-minute idle timeout. Video sessions use your Simli account quota.
+Click **Try video avatar**, leave **Sound on**, and start a practice turn. Both avatars play the same original Cartesia audio in the browser. Simli receives a 16 kHz copy for lip sync, and the browser uses the muted WebRTC audio track to time the start of local playback. The Rive avatar is the default and returns if the video connection fails or expires. **Use Rive avatar** ends the video session. Each video session is capped at five minutes with a one-minute idle timeout. Video sessions use your Simli account quota.
 
 ## Content and evaluation
 

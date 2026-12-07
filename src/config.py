@@ -15,7 +15,7 @@ GROQ_GRADER_MODEL = os.getenv("GROQ_GRADER_MODEL", GROQ_MODEL)
 STT_ENDPOINT_MS = int(os.getenv("STT_ENDPOINT_MS", "500"))
 CARTESIA_MODEL = os.getenv("CARTESIA_MODEL", "sonic-3.6-2026-08-27")
 
-CARTESIA_VOICE_ID = os.getenv("CARTESIA_VOICE_ID", "5ee9feff-1265-424a-9d7f-8e4d431a12c7")
+CARTESIA_VOICE_ID = os.getenv("CARTESIA_VOICE_ID", "a5136bf9-224c-4d76-b823-52bd5efcffcc")
 SALES_SCENARIOS_COLLECTION = "collection_sales_scenarios"
 
 # Create global singletons so they only load ONCE
