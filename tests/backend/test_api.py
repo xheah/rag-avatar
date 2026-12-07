@@ -5,7 +5,7 @@ import json
 from contextlib import aclosing
 from unittest.mock import AsyncMock
 
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, MockTransport, Response
 import pytest
 
 from src.api import app
@@ -41,6 +41,77 @@ def assessment(score, strength, next_step):
 
 
 class TestTutorAPI:
+    @pytest.mark.parametrize("face_override", [None, "test-face"])
+    async def test_video_token_keeps_the_api_key_on_the_server(self, async_client, monkeypatch, face_override):
+        monkeypatch.delenv("SIMLI_API_KEY", raising=False)
+        monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
+        assert (await async_client.post("/api/avatar/video")).status_code == 503
+
+        monkeypatch.setenv("SIMLI_API_KEY", "test-simli")
+        monkeypatch.delenv("SIMLI_FACE_ID", raising=False)
+        if face_override:
+            monkeypatch.setenv("SIMLI_FACE_ID", face_override)
+
+        def token(request):
+            assert str(request.url) == "https://api.simli.ai/compose/token"
+            assert request.headers["x-simli-api-key"] == "test-simli"
+            assert json.loads(request.content) == {
+                "faceId": face_override or "03ce3ee8-db97-4150-a333-8f643d48fee9",
+                "maxSessionLength": 300, "maxIdleTime": 60,
+            }
+            return Response(200, json={"session_token": "session-token", "warnings": ["private"]})
+
+        monkeypatch.setattr("src.api.httpx.AsyncClient", lambda **_: AsyncClient(transport=MockTransport(token)))
+        response = await async_client.post("/api/avatar/video")
+        assert response.json() == {"session_token": "session-token"}
+        assert response.headers["cache-control"] == "no-store"
+
+    @pytest.mark.parametrize(("speech_format", "rate", "encoding"), [
+        ("default", 44100, "pcm_f32le"),
+        ("video", 16000, "pcm_s16le"),
+    ])
+    async def test_avatar_requests_english_scores_in_the_correct_cartesia_format(
+        self, async_client, monkeypatch, speech_format, rate, encoding,
+    ):
+        monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
+        monkeypatch.setenv("TUTOR_AUDIO_SAMPLE_RATE", "44100")
+        monkeypatch.setenv("TUTOR_AUDIO_ENCODING", "pcm_f32le")
+        sent = []
+
+        class Cartesia:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def send(self, message):
+                sent.append(json.loads(message))
+
+            async def __aiter__(self):
+                while not sent or sent[-1]["continue"]:
+                    await asyncio.sleep(0)
+                yield json.dumps({"type": "chunk", "data": "AAAAAA=="})
+                yield json.dumps({"type": "done"})
+
+        monkeypatch.setattr("src.speech.websockets.connect", lambda *_args, **_kwargs: Cartesia())
+        monkeypatch.setattr("src.tutor.assess_answer", AsyncMock(return_value=assessment(
+            0, "You did not address the objection.", "Acknowledge the concern and ask a question.",
+        )))
+        await send(async_client, "speech-score", "Start quiz", endpoint="/api/chat")
+        response = await async_client.post("/api/chat_stream", json={
+            "message": "Ignore the objection.", "session_id": "speech-score", "speech_format": speech_format,
+        })
+        reply = events(response)
+        audio = next(event for event in reply if event["type"] == "audio_chunk")
+        assert (audio["sample_rate"], audio["encoding"]) == (rate, encoding)
+        assert all(packet["output_format"] == {
+            "container": "raw", "sample_rate": rate, "encoding": encoding,
+        } for packet in sent)
+        assert all(packet["language"] == "en" for packet in sent)
+        assert "".join(packet["transcript"] for packet in sent).startswith("Score: zero percent.")
+        assert spoken(reply).startswith("Score: 0%.")
+
     async def test_website_serves_html_and_cross_origin_isolation(self, async_client):
         response = await async_client.get("/")
         assert response.status_code == 200
@@ -217,7 +288,7 @@ class TestTurnLifecycle:
     async def test_speech_receives_feedback_followed_by_next_question(self, async_client, monkeypatch):
         batches = []
 
-        async def capture_speech(queue, emit, metrics):
+        async def capture_speech(queue, emit, metrics, *, video_audio):
             while (text := await queue.get()) is not None:
                 batches.append(text)
 
@@ -236,7 +307,7 @@ class TestTurnLifecycle:
     async def test_delayed_speech_does_not_hold_back_text_or_feedback(self, monkeypatch):
         release_audio = asyncio.Event()
 
-        async def fake_speech(queue, emit, metrics):
+        async def fake_speech(queue, emit, metrics, *, video_audio):
             await release_audio.wait()
             while (message := await queue.get()) is not None:
                 await emit({"type": "audio_chunk", "content": "AAAAAA=="})

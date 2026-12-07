@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import av
+import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import websockets
@@ -37,6 +38,7 @@ PAGE_HEADERS = {
 MAX_VOICE_CONNECTIONS = 24
 VOICE_CONNECT_SECONDS = 20
 VOICE_MAX_SECONDS = 45 * 60
+SIMLI_DEFAULT_FACE = "03ce3ee8-db97-4150-a333-8f643d48fee9"  # Daniel, Simli Trinity-2 preset
 
 
 @asynccontextmanager
@@ -72,6 +74,7 @@ class ChatRequest(BaseModel):
     turn_id: SessionId | None = None
     action: TurnAction = "auto"
     speak: bool = True
+    speech_format: Literal["default", "video"] = "default"
 
 
 class ClearRequest(BaseModel):
@@ -113,7 +116,38 @@ async def health():
 @app.get("/readyz")
 async def readiness():
     return {"status": "ready", "coaching_model": bool(os.getenv("GROQ_API_KEY")),
-            "mic": bool(os.getenv("DEEPGRAM_API_KEY")), "speech": bool(os.getenv("CARTESIA_API_KEY"))}
+            "mic": bool(os.getenv("DEEPGRAM_API_KEY")), "speech": bool(os.getenv("CARTESIA_API_KEY")),
+            "video_avatar": bool(os.getenv("SIMLI_API_KEY") and os.getenv("CARTESIA_API_KEY"))}
+
+
+@app.post("/api/avatar/video")
+async def video_avatar(request: Request):
+    session_key(request, "video_avatar")
+    limit_requests(request, "video_avatar", 4)
+    api_key = os.getenv("SIMLI_API_KEY")
+    if not api_key or not os.getenv("CARTESIA_API_KEY"):
+        raise HTTPException(503, "Video avatar requires Simli and Cartesia keys.")
+
+    try:
+        async with httpx.AsyncClient(timeout=6) as client:
+            response = await client.post(
+                "https://api.simli.ai/compose/token",
+                headers={"x-simli-api-key": api_key},
+                json={
+                    "faceId": os.getenv("SIMLI_FACE_ID") or SIMLI_DEFAULT_FACE,
+                    "maxSessionLength": 300,
+                    "maxIdleTime": 60,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning("Video avatar token request failed: %s", type(error).__name__)
+        raise HTTPException(502, "The video avatar service is unavailable.") from error
+    token = payload.get("session_token") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token:
+        raise HTTPException(502, "The video avatar service is unavailable.")
+    return JSONResponse({"session_token": token}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/telemetry", status_code=204)
@@ -162,7 +196,10 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
     key = validate_turn(request, req)
 
     async def sse():
-        async with aclosing(turn_events(req.message.strip(), key, action=req.action, audio=req.speak, turn_id=req.turn_id)) as events:
+        async with aclosing(turn_events(
+            req.message.strip(), key, action=req.action, audio=req.speak,
+            turn_id=req.turn_id, video_audio=req.speech_format == "video",
+        )) as events:
             async for event in events:
                 yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
 

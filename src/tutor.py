@@ -164,7 +164,9 @@ async def tutor_events(
         summary = f"I graded your answer to scenario {len(progress.asked_ids)} against its rubric."
         if assessed.feedback is not None:
             feedback = {"scenario_id": scenario.id, **assessed.feedback.model_dump()}
-            summary += f" {assessed.feedback.strength.strip()} {assessed.feedback.next_step.strip()}"
+            summary = " ".join(part for part in (
+                summary, assessed.feedback.strength.strip(), assessed.feedback.next_step.strip(),
+            ) if part)
         quiz, prompt = advance_scenario(catalog, progress.asked_ids)
         if quiz.active_id:
             prompt = f"Next scenario. {prompt}"

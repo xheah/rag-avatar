@@ -70,6 +70,23 @@ vi.mock('../components/CartoonAvatar', () => ({
   },
 }));
 
+const simli = vi.hoisted(() => ({ client: null, start: null }));
+vi.mock('simli-client', () => ({
+  LogLevel: { ERROR: 2 },
+  SimliClient: class {
+    constructor(token) {
+      this.token = token;
+      this.events = {};
+      this.start = vi.fn(async () => simli.start?.());
+      this.stop = vi.fn(async () => {});
+      this.sendAudioData = vi.fn();
+      this.ClearBuffer = vi.fn();
+      simli.client = this;
+    }
+    on(name, callback) { this.events[name] = callback; }
+  },
+}));
+
 // 5. Browser APIs unavailable in jsdom
 
 // scrollIntoView polyfill — must be at module scope before jsdom element creation
@@ -172,12 +189,16 @@ function makeFakeStream(extraEvents = []) {
 // Global fetch mock helper
 // ─────────────────────────────────────────────────────────────────────────────
 
-function setupFetch(extraEvents = []) {
+function setupFetch(extraEvents = [], videoToken = null) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((url = '') => {
     if (url.includes('/api/chat_stream'))
       return Promise.resolve(makeFakeStream(extraEvents));
     if (url.includes('/api/clear'))
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ status: 'cleared' }) });
+    if (url === '/api/avatar/video')
+      return Promise.resolve(videoToken
+        ? { ok: true, json: async () => ({ session_token: videoToken }) }
+        : { status: 503, ok: false });
     if (url.includes('/api/offer'))
       return Promise.resolve({
         ok: true,
@@ -186,6 +207,96 @@ function setupFetch(extraEvents = []) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   });
 }
+
+describe('Video avatar', () => {
+  it('routes speech only to Simli, clears it on interrupt, and returns to Rive when disconnected', async () => {
+    const fetchSpy = setupFetch([
+      { type: 'chunk', format: 'text', content: 'How would you handle this objection?' },
+      { type: 'audio_chunk', content: 'AQACAA==', encoding: 'pcm_s16le', sample_rate: 16000 },
+    ], 'short-lived-token');
+    const App = await importApp();
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+    expect(await screen.findByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+    const client = simli.client;
+    expect(client.token).toBe('short-lived-token');
+    const input = screen.getByRole('textbox', { name: 'Your response' });
+    await sendViaEnter(input, 'Start quiz');
+    expect(client.sendAudioData).toHaveBeenCalledWith(Uint8Array.of(1, 0, 2, 0));
+    expect(audioSources).toHaveLength(0);
+    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body).speech_format).toBe('video');
+    await act(async () => client.events.speaking());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop reply' })));
+    expect(client.ClearBuffer).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent('Ready');
+
+    await sendViaEnter(input, 'Try again');
+    await act(async () => {
+      client.events.speaking();
+      client.events.silent();
+    });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Ready'));
+    expect(client.ClearBuffer).toHaveBeenCalledOnce();
+
+    await act(async () => client.events.stop());
+    expect(client.stop).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('photo-avatar')).toBeVisible();
+    await sendViaEnter(input, 'Next scenario');
+    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body)).not.toHaveProperty('speech_format');
+    expect(audioSources).toHaveLength(1);
+  });
+
+  it('keeps Rive available when Simli is not configured', async () => {
+    setupFetch();
+    const App = await importApp();
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+    expect(screen.getByText(/Set SIMLI_API_KEY/)).toBeVisible();
+    expect(screen.getByTestId('photo-avatar')).toBeVisible();
+  });
+
+  it('allows a Simli retry after the first video attempt takes 15 seconds', async () => {
+    setupFetch([], 'short-lived-token');
+    const App = await importApp();
+    let deliverFrame;
+    simli.start = () => new Promise(resolve => { deliverFrame = resolve; });
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+      expect(screen.getByText('Waiting for Simli video…')).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(17000));
+      expect(screen.getByRole('button', { name: 'Cancel video' })).toBeVisible();
+      await act(async () => deliverFrame());
+      expect(screen.getByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+    } finally {
+      simli.start = null;
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets the user start playback when the browser blocks video autoplay', async () => {
+    setupFetch([], 'short-lived-token');
+    const App = await importApp();
+    const { container } = render(<App />);
+    const video = container.querySelector('video');
+    let paused = true;
+    vi.spyOn(video, 'paused', 'get').mockImplementation(() => paused);
+    const play = vi.spyOn(video, 'play')
+      .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
+      .mockImplementation(async () => { paused = false; });
+    simli.start = () => { video.srcObject = {}; };
+    try {
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+      expect(screen.getByRole('button', { name: 'Cancel video' })).toBeVisible();
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Play video', exact: true })));
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+    } finally {
+      simli.start = null;
+    }
+  });
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // App import helper — deferred so all mocks are registered first

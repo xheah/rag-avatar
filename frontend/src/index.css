@@ -26,6 +26,28 @@
 .avatar-frame__placeholder { object-fit: cover; }
 .avatar-frame__canvas[data-ready="false"] { opacity: 0; }
 
+.avatar-frame__video {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.avatar-notice {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.voice-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .lesson-toolbar {
   display: grid;
   flex: none;
@@ -79,6 +101,7 @@
 
 @media (max-width: 48rem) {
   .voice-actions { gap: var(--space-1); }
+  .voice-heading .button,
   .voice-actions .button { padding-inline: var(--space-2); }
   .lesson-toolbar { gap: var(--space-2); padding-block: var(--space-2); }
   .lesson-question p { font-size: var(--text-small); }
@@ -87,6 +110,8 @@
 }
 
 @media (max-height: 32rem) and (max-width: 48rem) {
+  .session-header { flex-wrap: nowrap; }
+  .session-actions { flex: none; }
   .voice-panel { --portrait-size: 3rem; }
   .lesson-question { max-block-size: 4.25rem; overflow: auto; }
 }

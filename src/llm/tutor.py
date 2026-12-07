@@ -1,4 +1,4 @@
-"""Use the Sales Tutor's original prompts with the shared turn service."""
+"""Run coaching and rubric assessment for the shared turn service."""
 
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -10,6 +10,11 @@ from src.llm.prompts import QuizFeedback, generate_rag_response_v4_stream, parse
 from src.vectorstore.playbook import Passage
 
 SPEECH_TAG = re.compile(r"<speech>(.*?)</speech>", re.DOTALL | re.IGNORECASE)
+ZERO_SCORE_PLACEHOLDER = re.compile(
+    r"^(Score:\s*(?:0\s*%|zero percent)\.?\s+)"
+    r"(?:none|n/a|no strengths?(?: (?:identified|noted))?)(?:\s*[-–—:.]\s*|$)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -37,17 +42,24 @@ async def assess_answer(question: str, document: str, answer: str, metrics: dict
 
     metadata = parse_quiz_turn(raw)
     feedback = metadata.feedback if metadata else None
+    if feedback and feedback.score == 0:
+        feedback = feedback.model_copy(update={"strength": ""})
     if feedback and any(
         not field.strip() or len(field) > 360 or "<" in field or ">" in field
-        for field in (feedback.strength, feedback.next_step)
+        for field in ([feedback.strength, feedback.next_step] if feedback.score else [feedback.next_step])
     ):
         feedback = None
 
     match = SPEECH_TAG.search(raw)
     speech = match[1].strip() if match else ""
-    if feedback and (not speech or metadata.scenario is not None):
-        # The application supplies the next question using the session's scenario order.
-        speech = f"Score: {feedback.score}%. {feedback.strength.strip()} {feedback.next_step.strip()}"
+    if feedback:
+        # Use the same score and coaching in the spoken reply and the structured feedback.
+        speech = " ".join(part for part in (
+            f"Score: {feedback.score}%.", feedback.strength.strip(), feedback.next_step.strip(),
+        ) if part)
+    elif placeholder := ZERO_SCORE_PLACEHOLDER.match(speech):
+        remaining = speech[placeholder.end():]
+        speech = f"{placeholder[1]}{remaining[:1].upper()}{remaining[1:]}".strip()
     if not speech or "<" in speech or ">" in speech:
         raise InvalidAssessment("The grader did not return usable spoken feedback")
     return GradeAssessment(speech, feedback)

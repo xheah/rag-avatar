@@ -53,7 +53,7 @@ def practice_server():
             QuizFeedback(score=score, strength=strength, next_step=next_step),
         )
 
-    async def talk(text_queue, emit, metrics):
+    async def talk(text_queue, emit, metrics, *, video_audio):
         await text_queue.get()
         await emit({"type": "phoneme_timestamps", "content": {
             "phonemes": ["ɑ", "m"], "start": [0.02, 0.15], "end": [0.14, 0.19],

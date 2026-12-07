@@ -12,6 +12,7 @@ from src.config import CARTESIA_MODEL, CARTESIA_VOICE_ID
 
 logger = logging.getLogger(__name__)
 SENTENCE = re.compile(r"[.!?](?:\s|$)|\n")
+SCORE_PREFIX = re.compile(r"^(\s*Score:\s*)(\d{1,3})%", re.IGNORECASE)
 
 
 class SpeechBatch:
@@ -39,14 +40,14 @@ class SpeechBatch:
                 yield ready
 
 
-async def speak(text_queue: asyncio.Queue, emit, metrics: dict):
+async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: bool = False):
     key = os.getenv("CARTESIA_API_KEY")
     if not key:
         await emit({"type": "audio_unavailable"})
         return
     version = os.getenv("CARTESIA_VERSION", "2026-03-01")
-    sample_rate = int(os.getenv("TUTOR_AUDIO_SAMPLE_RATE", "44100"))
-    encoding = os.getenv("TUTOR_AUDIO_ENCODING", "pcm_f32le")
+    sample_rate = 16000 if video_audio else int(os.getenv("TUTOR_AUDIO_SAMPLE_RATE", "44100"))
+    encoding = "pcm_s16le" if video_audio else os.getenv("TUTOR_AUDIO_ENCODING", "pcm_f32le")
     if sample_rate not in (16000, 22050, 24000, 44100, 48000) or encoding not in ("pcm_f32le", "pcm_s16le"):
         logger.error("Invalid speech audio format configuration")
         await emit({"type": "audio_unavailable"})
@@ -68,15 +69,20 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict):
                     batch = await text_queue.get()
                     if sent_at is None:
                         sent_at = perf_counter()
+                    transcript = SCORE_PREFIX.sub(
+                        lambda match: f"{match[1]}{'zero' if match[2] == '0' else match[2]} percent",
+                        batch or "",
+                    )
                     await socket.send(json.dumps({
-                        "context_id": context_id, "model_id": CARTESIA_MODEL, "transcript": batch or "",
+                        "context_id": context_id, "model_id": CARTESIA_MODEL, "transcript": transcript,
+                        "language": "en",
                         "voice": {"mode": "id", "id": CARTESIA_VOICE_ID},
                         "output_format": {"container": "raw", "encoding": encoding, "sample_rate": sample_rate},
                         "add_phoneme_timestamps": True, "continue": batch is not None,
                     }))
                     if batch is None:
                         return
-                    metrics["tts_characters"] = metrics.get("tts_characters", 0) + len(batch)
+                    metrics["tts_characters"] = metrics.get("tts_characters", 0) + len(transcript)
 
             async def receive():
                 async for packet in socket:

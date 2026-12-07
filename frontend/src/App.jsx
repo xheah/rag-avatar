@@ -3,10 +3,13 @@ import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { TutorMessage } from './components/TutorMessage';
 import { appendPhonemeCues, audioTimeAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
+import { useVideoAvatar } from './hooks/useVideoAvatar';
 import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
 const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
+const VIDEO_AUDIO_RATE = 16000;
+const VIDEO_PLAYOUT_GRACE_MS = 3000;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
 
 function reportTurn(turn) {
@@ -20,8 +23,11 @@ function reportTurn(turn) {
   navigator.sendBeacon('/api/telemetry', new Blob([JSON.stringify(data)], { type: 'application/json' }));
 }
 
-function decodeAudio(data, encoding) {
-  const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+function decodeAudio(data) {
+  return Uint8Array.from(atob(data), character => character.charCodeAt(0));
+}
+
+function audioSamples(bytes, encoding) {
   if (encoding === 'pcm_s16le') return Float32Array.from(new Int16Array(bytes.buffer), value => value / 32768);
   return new Float32Array(bytes.buffer);
 }
@@ -62,6 +68,19 @@ function closeVoiceConnection(connection) {
 
 function stopReplyAudio(turn) {
   clearTimeout(turn.playbackTimer);
+  const video = turn.video;
+  if (video) {
+    turn.video = null;
+    video.playback = null;
+    video.audio.muted = true;
+    if (turn.videoStartedAt !== undefined) {
+      try {
+        video.client.ClearBuffer();
+      } catch {
+        video.fail();
+      }
+    }
+  }
   for (const source of turn.sources) {
     source.onended = null;
     source.stop();
@@ -84,6 +103,7 @@ function App() {
   const [quiz, setQuiz] = useState(null);
   const [asking, setAsking] = useState(false);
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
+  const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo } = useVideoAvatar();
 
   const audioContextRef = useRef(null);
   const voiceRef = useRef(null);
@@ -137,7 +157,7 @@ function App() {
   }, []);
 
   const finishPlayback = useCallback(turn => {
-    if (activeReply.current !== turn || turn.sources.size) return;
+    if (activeReply.current !== turn || turn.video || turn.sources.size) return;
     clearTimeout(turn.playbackTimer);
     const settle = () => {
       if (activeReply.current !== turn || turn.sources.size) return;
@@ -169,12 +189,14 @@ function App() {
     if (!text.trim() || activeReply.current || clearPending.current) return;
     const action = options.action ?? (askRef.current ? 'ask' : 'auto');
     const speak = spokenRef.current;
+    const videoSession = speak && videoAvatar.current?.ready ? videoAvatar.current : null;
     const id = options.id ?? ++nextTurnId.current;
     const clientId = options.clientId ?? `${sessionId}-${id}`;
     const turn = {
       id,
       controller: new AbortController(),
       audio: speak ? prepareAudio() : null,
+      video: videoSession,
       input: options.input ?? 'text',
       startedAt: performance.now(),
       speechFinalMs: options.speechFinalMs,
@@ -187,6 +209,44 @@ function App() {
       streamFinished: false,
     };
     activeReply.current = turn;
+    const settleVideo = () => {
+      if (activeReply.current !== turn || !turn.video || !turn.streamFinished) return;
+      clearTimeout(turn.playbackTimer);
+      const remaining = Math.max(0, (turn.videoEnd ?? 0) - performance.now());
+      if (turn.videoStartedAt === undefined || turn.videoSilent) {
+        turn.playbackTimer = setTimeout(() => {
+          turn.video.playback = null;
+          turn.video = null;
+          finishPlayback(turn);
+        }, turn.videoSilent ? remaining + 150 : 0);
+      } else {
+        turn.playbackTimer = setTimeout(() => turn.video?.fail(), remaining + VIDEO_PLAYOUT_GRACE_MS);
+      }
+    };
+    if (videoSession) {
+      videoSession.playback = {
+        speaking: () => {
+          if (turn.videoStartedAt === undefined || !spokenRef.current) return;
+          if (turn.firstAudioMs === undefined) {
+            const now = performance.now();
+            turn.firstAudioMs = now - turn.startedAt;
+            turn.videoEnd += now - turn.videoStartedAt;
+          }
+          turn.videoSilent = false;
+          setReplyState('speaking');
+          settleVideo();
+        },
+        silent: () => {
+          if (turn.firstAudioMs === undefined) return;
+          turn.videoSilent = true;
+          settleVideo();
+        },
+        lost: () => {
+          turn.video = null;
+          finishPlayback(turn);
+        },
+      };
+    }
     followChat.current = true;
     setChatFeedback(null);
     setReplyState('preparing');
@@ -207,7 +267,10 @@ function App() {
       const response = await fetch('/api/chat_stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, session_id: sessionId, turn_id: clientId, action, speak }),
+        body: JSON.stringify({
+          message: text, session_id: sessionId, turn_id: clientId, action, speak,
+          ...(videoSession && { speech_format: 'video' }),
+        }),
         signal: turn.controller.signal,
       });
       if (!response.ok || !response.body) throw new Error('The tutor is unavailable. Please try again.');
@@ -272,10 +335,35 @@ function App() {
             }
           } else if (payload.type === 'audio_unavailable') {
             turn.audioUnavailable = true;
-          } else if (payload.type === 'audio_chunk' && turn.audio?.state === 'running') {
+          } else if (payload.type === 'audio_chunk' && (turn.video || turn.audio?.state === 'running')) {
             try {
-              const samples = decodeAudio(payload.content, payload.encoding);
+              const bytes = decodeAudio(payload.content);
               const rate = payload.sample_rate ?? AUDIO_SAMPLE_RATE;
+              if (turn.video) {
+                const session = turn.video;
+                if (rate === VIDEO_AUDIO_RATE && payload.encoding === 'pcm_s16le' && bytes.length % 2 === 0) {
+                  try {
+                    const now = performance.now();
+                    session.client.sendAudioData(bytes);
+                    if (turn.videoStartedAt === undefined) {
+                      turn.videoStartedAt = now;
+                      session.audio.muted = false;
+                      if (session.audio.srcObject) void session.audio.play().catch(session.fail);
+                    }
+                    turn.videoSilent = false;
+                    const duration = bytes.length / (2 * rate);
+                    turn.videoEnd = Math.max(turn.videoEnd ?? 0, now) + duration * 1000;
+                    turn.mediaDuration += duration;
+                    continue;
+                  } catch {
+                    session.fail();
+                  }
+                } else {
+                  session.fail();
+                }
+              }
+              if (turn.audio?.state !== 'running') continue;
+              const samples = audioSamples(bytes, payload.encoding);
               const audioBuffer = turn.audio.createBuffer(1, samples.length, rate);
               audioBuffer.getChannelData(0).set(samples);
               const source = turn.audio.createBufferSource();
@@ -285,7 +373,7 @@ function App() {
               const now = turn.audio.currentTime;
               // Prime the first mouth shape when playback starts or resumes after a gap.
               const start = turn.audioEnd > now ? turn.audioEnd : now + SPEECH_PREROLL_SECONDS;
-              if (turn.mediaDuration && turn.audioEnd < now) turn.underruns++;
+              if (turn.audioChunks.length && turn.audioEnd < now) turn.underruns++;
               const chunk = createSpeechChunk(start, turn.mediaDuration, samples, rate);
               if (turn.firstAudioMs === undefined) {
                 const firstVoice = chunk.levels.findIndex(level => level > 0.014);
@@ -329,7 +417,8 @@ function App() {
       if (spokenRef.current && speak && (turn.audioUnavailable || !turn.mediaDuration)) {
         setChatFeedback({ message: turn.mediaDuration ? 'Speech stopped. The full reply is in the chat.' : 'Audio unavailable for this reply.' });
       }
-      if (!turn.sources.size) finishPlayback(turn);
+      if (turn.video) settleVideo();
+      else if (!turn.sources.size) finishPlayback(turn);
       else if (turn.audio.state !== 'running') {
         stopReplyAudio(turn);
         setChatFeedback({ message: 'Audio unavailable for this reply.' });
@@ -352,7 +441,7 @@ function App() {
       // Release the response after the terminal SSE event or a canceled turn.
       await reader?.cancel?.().catch(() => {});
     }
-  }, [cancelReply, finishPlayback, finishReply, prepareAudio, sessionId, updateReply]);
+  }, [cancelReply, finishPlayback, finishReply, prepareAudio, sessionId, updateReply, videoAvatar]);
 
   const submitText = event => {
     event.preventDefault();
@@ -597,10 +686,18 @@ function App() {
       <main className="session-body">
         <section aria-label="Voice controls" className="voice-panel">
           <div className="portrait" aria-hidden="true">
-            <PhotorealisticAvatar sampleSpeech={sampleSpeech} />
+            <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
+              onLoadedMetadata={() => void playVideo()} />
+            {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech} />}
+            <audio ref={audio} autoPlay />
           </div>
           <div className="voice-info">
-            <p role="status" className="status" data-state={status}>{STATUS[status]}</p>
+            <div className="voice-heading">
+              <p role="status" className="status" data-state={status}>{STATUS[status]}</p>
+              <button type="button" onClick={() => void toggleAvatar()} className="button button--quiet" disabled={isBusy}>
+                {mode === 'connecting' ? 'Cancel video' : mode === 'video' ? 'Use Rive avatar' : 'Try video avatar'}
+              </button>
+            </div>
             <div className="voice-actions">
               <button type="button" onClick={toggleVoiceMode} className="button">
                 {voiceActive ? <Mic size={16} strokeWidth={1.75} aria-hidden="true" /> : <MicOff size={16} strokeWidth={1.75} aria-hidden="true" />}
@@ -623,6 +720,12 @@ function App() {
           </div>
           {transcript && <div role="region" aria-label="Live transcript" className="live-transcript">{transcript}</div>}
           {voiceError && <p role="alert" className="error">{voiceError}</p>}
+          {(mode === 'connecting' || notice) && (
+            <div aria-live="polite" className="avatar-notice notice">
+              {notice || 'Requesting a Simli session…'}
+              {needsPlay && <button type="button" className="button" onClick={() => void playVideo()}>Play video</button>}
+            </div>
+          )}
         </section>
 
         <section aria-label="Sales Tutor chat" className="chat">

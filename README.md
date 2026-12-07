@@ -18,6 +18,12 @@ Open http://127.0.0.1:8000. Update the React build after changing the frontend. 
 
 Set `GROQ_API_KEY` for coaching and rubric assessment. Set `CARTESIA_API_KEY` for spoken replies and `DEEPGRAM_API_KEY` for the microphone. The app starts without keys so the website, scenario selection, and local retrieval can be tested. Use `/readyz` to check which providers are configured.
 
+### Try the Simli video avatar
+
+Add `SIMLI_API_KEY` to the backend environment. If you use Proton Pass, add `SIMLI_API_KEY=pass://SHARE_ID/ITEM_ID/FIELD` to your local `.env.pass` using your actual item reference, then restart `./run.sh`. Keep `CARTESIA_API_KEY` configured. Sales Tutor uses Simli’s Daniel preset by default. Set `SIMLI_FACE_ID` to choose another face. Cartesia synthesizes spoken replies in English in both avatar modes.
+
+Click **Try video avatar**, leave **Sound on**, and start a practice turn. Simli receives Cartesia’s synthesized tutor audio and plays it back with the generated video. The Rive avatar is the default and returns if the video connection fails or expires. **Use Rive avatar** ends the video session. Each video session is capped at five minutes with a one-minute idle timeout. Video sessions use your Simli account quota.
+
 ## Content and evaluation
 
 - Edit coaching guidance in [data/sales_playbook.json](data/sales_playbook.json). Keep each entry’s ID stable. The chat uses these passages and shows them in the expandable **Thinking** section.

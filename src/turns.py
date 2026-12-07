@@ -43,6 +43,7 @@ async def turn_events(
     action: TurnAction = "auto",
     audio: bool = False,
     turn_id: str | None = None,
+    video_audio: bool = False,
 ):
     global active_turns
     trace = uuid4().hex
@@ -61,7 +62,9 @@ async def turn_events(
     async def produce():
         nonlocal route
         speech_input: asyncio.Queue = asyncio.Queue(maxsize=64)
-        speech = asyncio.create_task(speak(speech_input, output.put, metrics)) if audio else None
+        speech = asyncio.create_task(
+            speak(speech_input, output.put, metrics, video_audio=video_audio)
+        ) if audio else None
         batch = SpeechBatch()
 
         def offer_speech(text):
