@@ -8,7 +8,9 @@ export function useVAD({ onSpeechStart, onSpeechEnd }) {
       try { 
         vadRef.current.pause(); 
         await vadRef.current.destroy?.(); 
-      } catch (_) { }
+      } catch {
+        // Keep teardown safe if the detector was already stopped.
+      }
       vadRef.current = null;
     }
   }, []);

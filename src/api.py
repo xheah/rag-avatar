@@ -137,6 +137,8 @@ async def video_avatar(request: Request):
                     "faceId": os.getenv("SIMLI_FACE_ID") or SIMLI_DEFAULT_FACE,
                     "maxSessionLength": 300,
                     "maxIdleTime": 60,
+                    "streaming_width": 1280,
+                    "streaming_height": 720,
                 },
             )
             response.raise_for_status()

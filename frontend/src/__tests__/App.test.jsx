@@ -26,24 +26,6 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 // Module-level mocks — MUST appear before any dynamic import of App
 // ─────────────────────────────────────────────────────────────────────────────
 
-// 1. Heavy UI icon library
-// IMPORTANT: Send must render a <span> not a <button> — the real App already
-// wraps it inside a <button>, so rendering a <button> would cause nested-button
-// invalid HTML which throws in React 19.
-vi.mock('lucide-react', () => ({
-  Send: () => <span aria-label="send-icon">→</span>,
-  Trash2: () => <span aria-label="trash-icon">🗑</span>,
-  Loader2: () => <span aria-label="loader">…</span>,
-  BrainCircuit: () => <span aria-label="brain">🧠</span>,
-  Mic: props => <span {...props} data-testid="mic-icon" />,
-  MicOff: props => <span {...props} data-testid="micoff-icon" />,
-  Volume2: () => <span />,
-  VolumeX: () => <span />,
-  ChevronDown: () => <span />,
-  Bot: () => <span />,
-  Sparkles: () => <span />,
-}));
-
 // 2. VAD — never initialise hardware mic
 vi.mock('@ricky0123/vad-web', () => ({
   MicVAD: {
@@ -217,6 +199,11 @@ function setupFetch(extraEvents = [], videoToken = null) {
   });
 }
 
+function openCallSettings() {
+  const settings = screen.getByLabelText('Call settings');
+  if (!settings.parentElement.open) fireEvent.click(settings);
+}
+
 describe('Video avatar', () => {
   it('uses Simli for sync and plays the original audio locally, including after a disconnect', async () => {
     const samples = new Float32Array(441).fill(0.25);
@@ -229,14 +216,17 @@ describe('Video avatar', () => {
     ], 'short-lived-token');
     const App = await importApp();
     const { container } = render(<App />);
+    const office = container.querySelector('.avatar-stage__backdrop');
+    expect(office).toBeVisible();
     const remoteAudio = container.querySelector('audio');
     remoteAudio.srcObject = { getAudioTracks: () => [{}] };
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
-    expect(await screen.findByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+    await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
+    openCallSettings();
+    expect(await screen.findByRole('button', { name: 'Animated' })).toBeVisible();
+    expect(office).not.toBeVisible();
     const client = simli.client;
     expect(client.token).toBe('short-lived-token');
-    const input = screen.getByRole('textbox', { name: 'Your response' });
-    await sendViaEnter(input, 'Start quiz');
+    await sendViaEnter('Start quiz');
     expect(client.sendAudioData).toHaveBeenCalledWith(Uint8Array.from({ length: 320 }, (_, i) => i % 2 ? 32 : 0));
     expect(audioSources).toHaveLength(0);
     expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body)).not.toHaveProperty('speech_format');
@@ -246,17 +236,24 @@ describe('Video avatar', () => {
     const source = audioSources.at(-1);
     expect(source.buffer.sampleRate).toBe(44100);
     expect(source.buffer.getChannelData()).toEqual(samples);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop reply' })));
+    const { MicVAD } = await import('@ricky0123/vad-web');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic on' })); });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith('/api/offer', expect.anything()));
+    const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+    const channel = peer.createDataChannel.mock.results[0].value;
+    await act(async () => { channel.onopen(); MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
     expect(client.ClearBuffer).toHaveBeenCalledOnce();
     expect(source.stop).toHaveBeenCalledOnce();
-    expect(screen.getByRole('status')).toHaveTextContent('Ready');
+    expect(screen.getByRole('status')).toHaveTextContent('You’re speaking');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic off' })); });
 
     simli.level = 0;
-    await sendViaEnter(input, 'Try again');
+    await sendViaEnter('Try again');
     expect(audioSources).toHaveLength(1);
     await act(async () => client.events.stop());
     expect(client.stop).toHaveBeenCalledOnce();
     expect(screen.getByTestId('photo-avatar')).toBeVisible();
+    expect(office).toBeVisible();
     expect(audioSources).toHaveLength(2);
     expect(audioSources.at(-1).buffer.getChannelData()).toEqual(samples);
   });
@@ -265,7 +262,7 @@ describe('Video avatar', () => {
     setupFetch();
     const App = await importApp();
     render(<App />);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+    await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
     expect(screen.getByText(/Set SIMLI_API_KEY/)).toBeVisible();
     expect(screen.getByTestId('photo-avatar')).toBeVisible();
   });
@@ -278,12 +275,13 @@ describe('Video avatar', () => {
     vi.useFakeTimers();
     try {
       render(<App />);
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+      await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
       expect(screen.getByText('Waiting for Simli video…')).toBeVisible();
       await act(async () => vi.advanceTimersByTimeAsync(17000));
+      openCallSettings();
       expect(screen.getByRole('button', { name: 'Cancel video' })).toBeVisible();
       await act(async () => deliverFrame());
-      expect(screen.getByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Animated' })).toBeVisible();
     } finally {
       simli.start = null;
       vi.useRealTimers();
@@ -302,11 +300,12 @@ describe('Video avatar', () => {
       .mockImplementation(async () => { paused = false; });
     simli.start = () => { video.srcObject = {}; };
     try {
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try video avatar' })));
+      await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
+      openCallSettings();
       expect(screen.getByRole('button', { name: 'Cancel video' })).toBeVisible();
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Play video', exact: true })));
       expect(play).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole('button', { name: 'Use Rive avatar' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Animated' })).toBeVisible();
     } finally {
       simli.start = null;
     }
@@ -346,7 +345,19 @@ afterEach(() => {
 // Helper: trigger Enter on the text input
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function sendViaEnter(input, text) {
+function openKeyboard() {
+  const toggle = screen.getByRole('button', { name: 'Type a response' });
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+  return screen.getByRole('textbox', { name: 'Your response' });
+}
+
+function openTranscript() {
+  fireEvent.click(screen.getByRole('button', { name: 'Open transcript' }));
+  return screen.getByRole('log', { name: 'Chat messages' });
+}
+
+async function sendViaEnter(text) {
+  const input = openKeyboard();
   await act(async () => {
     fireEvent.change(input, { target: { value: text } });
   });
@@ -366,22 +377,26 @@ describe('App — rendering', () => {
     await act(async () => { render(<App />); });
   });
 
-  it('starts with an empty transcript and keeps the quiz action outside it', async () => {
+  it('keeps the starting stage free of the transcript and composer', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    expect(screen.getByRole('log', { name: 'Chat messages' })).toBeEmptyDOMElement();
-    expect(screen.getByRole('button', { name: 'Start quiz' })).toBeInTheDocument();
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start practice' })).toBeInTheDocument();
+    expect(openTranscript()).toHaveTextContent('The transcript will appear here as you talk.');
   });
 
   it('toggles dark mode and remembers the selection on remount', async () => {
     const App = await importApp();
     const { unmount } = render(<App />);
+    openCallSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     unmount();
 
     render(<App />);
+    openCallSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Light mode' }));
     expect(document.documentElement).toHaveAttribute('data-theme', 'light');
   });
@@ -390,23 +405,22 @@ describe('App — rendering', () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    expect(screen.getByPlaceholderText('Type your response...')).toBeInTheDocument();
+    expect(openKeyboard()).toHaveFocus();
   });
 
   it('renders a voice mode toggle with a mic icon', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    // MicOff icon is shown when voice mode is off (default state)
-    expect(screen.getByTestId('micoff-icon')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn mic on' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('renders a clear / history button', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    // The clear button contains "Clear" text
-    expect(screen.getByText(/Clear/i)).toBeInTheDocument();
+    openCallSettings();
+    expect(screen.getByRole('button', { name: 'Clear chat' })).toBeInTheDocument();
   });
 });
 
@@ -420,8 +434,7 @@ describe('App — isBusyRef double-send guard (Fix #1)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, '');
+    await sendViaEnter('');
 
     const streamCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/chat_stream'));
     expect(streamCalls.length).toBe(0);
@@ -432,8 +445,7 @@ describe('App — isBusyRef double-send guard (Fix #1)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Hello!');
+    await sendViaEnter('Hello!');
     await act(async () => { await new Promise(r => setTimeout(r, 100)); });
 
     const streamCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/chat_stream'));
@@ -453,15 +465,14 @@ describe('App — streamGenRef stale-audio guard (Fix #5)', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
 
     // First send
-    await sendViaEnter(input, 'First');
+    await sendViaEnter('First');
     // Wait for busy lock to release (the fake SSE delivers done immediately)
     await act(async () => { await new Promise(r => setTimeout(r, 1200)); });
 
     // Second send
-    await sendViaEnter(input, 'Second');
+    await sendViaEnter('Second');
     await act(async () => { await new Promise(r => setTimeout(r, 200)); });
 
     const streamCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/chat_stream'));
@@ -480,8 +491,8 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Hello');
-    expect(screen.getByText('Try acknowledging the concern first.')).toBeInTheDocument();
+    await sendViaEnter('Hello');
+    expect(await screen.findByText('Try acknowledging the concern first.')).toBeInTheDocument();
     expect(screen.getByText('Audio unavailable for this reply.')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Ready');
   });
@@ -495,18 +506,17 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    const input = screen.getByRole('textbox', { name: 'Your response' });
-    await sendViaEnter(input, 'First message');
+    await sendViaEnter('First message');
     expect(screen.getByRole('status')).toHaveTextContent('Preparing reply');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel reply' })); });
     expect(fetchSpy.mock.calls[0][1].signal.aborted).toBe(true);
     expect(screen.getByText('Reply canceled.')).toBeInTheDocument();
 
-    await sendViaEnter(input, 'Second message');
-    expect(screen.getByText('The next reply.')).toBeInTheDocument();
+    await sendViaEnter('Second message');
+    expect(await screen.findByText('The next reply.')).toBeInTheDocument();
   });
 
-  it('uses the original message bubbles with an expandable explanation on the tutor reply', async () => {
+  it('keeps assessment and the tutor explanation in on-demand drawers', async () => {
     const feedback = 'Your score is 75 percent. You acknowledged the budget. Ask how they measure value.';
     const question = 'How would you handle a discount request?';
     const reply = `${feedback}\n\nNext scenario. ${question}`;
@@ -527,18 +537,19 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'I would ask about the budget.');
-    const log = screen.getByRole('log', { name: 'Chat messages' });
+    await sendViaEnter('I would ask about the budget.');
+    expect(screen.getByRole('button', { name: 'Scenario 2 of 10' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Skip scenario' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '75% View feedback' }));
+    expect(screen.getByRole('dialog', { name: 'Assessment feedback' })).toBeVisible();
+    expect(screen.getByText('Met · Acknowledge the concern.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close assessment feedback' }));
+    const log = openTranscript();
     expect(log.children).toHaveLength(2);
-    const userBody = screen.getByRole('article', { name: 'You' }).firstElementChild;
-    const tutorBody = screen.getByRole('article', { name: 'Tutor' }).firstElementChild;
-    expect(Array.from(userBody.children, node => node.tagName)).toEqual(['P']);
-    expect(userBody.firstElementChild).toHaveClass('message-copy', 'message-copy--plain');
-    expect(Array.from(tutorBody.children, node => node.tagName)).toEqual(['DETAILS', 'DIV']);
-    expect(tutorBody.lastElementChild).toHaveClass('message-copy');
-    expect(tutorBody.lastElementChild).toHaveTextContent(`${feedback} Next scenario. ${question}`);
-    expect(screen.getByRole('heading', { name: 'Scenario 2 of 10' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Skip scenario' })).toBeVisible();
+    const userBody = screen.getByRole('article', { name: 'You' });
+    const tutorBody = screen.getByRole('article', { name: 'Tutor' });
+    expect(userBody.querySelector('.message-copy')).toHaveTextContent('I would ask about the budget.');
+    expect(tutorBody.querySelector('.message-copy')).toHaveTextContent(`${feedback} Next scenario. ${question}`);
     const summary = screen.getByText('Thinking');
     const details = summary.closest('details');
     expect(details).not.toHaveAttribute('open');
@@ -560,7 +571,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Hello');
+    await sendViaEnter('Hello');
     const { context, start } = audioSources.at(-1);
     const first = start.mock.calls[0][0];
     const mouth = offset => {
@@ -600,12 +611,48 @@ describe('App — SSE event handling', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
     expect(screen.getByLabelText('Live transcript')).toHaveTextContent('Start');
     await act(async () => { transcript('Start quiz', true); });
-    expect(screen.getByRole('log')).toHaveTextContent('Start quiz');
-    expect(screen.getByRole('status')).toHaveTextContent('Speaking');
+    expect(screen.getByLabelText('Your speech captions')).toHaveTextContent('Start quiz');
+    expect(screen.getByRole('status')).toHaveTextContent('Nathan speaking');
 
     await act(async () => { MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
     expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
-    expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
+    expect(screen.getByRole('status')).toHaveTextContent('You’re speaking');
+  });
+
+  it('ignores a late final transcript after muting the microphone mid-interruption', async () => {
+    const fetchSpy = setupFetch([
+      { type: 'chunk', content: '<speech>Here is the reply.</speech>' },
+      { type: 'audio_chunk', content: 'AAAAAA==' },
+    ]);
+    const App = await importApp();
+    const { MicVAD } = await import('@ricky0123/vad-web');
+    render(<App />);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic on' })); });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith('/api/offer', expect.anything()));
+    const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+    const channel = peer.createDataChannel.mock.results[0].value;
+    await act(async () => { channel.onopen(); });
+    await sendViaEnter('Start practice');
+    const vad = MicVAD.new.mock.calls.at(-1)[0];
+    await act(async () => { vad.onSpeechStart(); });
+    expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic off' })); });
+    await act(async () => {
+      vad.onSpeechEnd();
+      channel.onmessage({ data: JSON.stringify({
+        type: 'Results', is_final: true, speech_final: true,
+        channel: { alternatives: [{ transcript: 'Interrupted voice input' }] },
+      }) });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Ready');
+    openTranscript();
+    expect(screen.getAllByRole('article', { name: 'You' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close transcript' }));
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream')).toHaveLength(1);
+    await sendViaEnter('Continue in text');
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream')).toHaveLength(2);
   });
 
   it('sends the same turn ID when retrying and keeps the original user message', async () => {
@@ -614,13 +661,14 @@ describe('App — SSE event handling', () => {
       .mockResolvedValueOnce(makeFakeStream([{ type: 'chunk', format: 'text', content: 'The reply.' }]));
     const App = await importApp();
     render(<App />);
-    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'My answer');
+    await sendViaEnter('My answer');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry reply' })); });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetchSpy.mock.calls[0][1].body).turn_id)
       .toBe(JSON.parse(fetchSpy.mock.calls[1][1].body).turn_id);
-    expect(screen.getAllByText('My answer')).toHaveLength(1);
-    expect(screen.getByText('The reply.')).toBeVisible();
+    expect(await screen.findByText('The reply.')).toBeVisible();
+    openTranscript();
+    expect(screen.getAllByRole('article', { name: 'You' })).toHaveLength(1);
   });
 
   it('lets users send a text-only turn with spoken replies turned off', async () => {
@@ -628,9 +676,9 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spoken replies' })); });
-    await sendViaEnter(screen.getByRole('textbox', { name: 'Your response' }), 'Quiet practice');
+    await sendViaEnter('Quiet practice');
     expect(JSON.parse(fetchSpy.mock.calls[0][1].body).speak).toBe(false);
-    expect(screen.getByText('A silent reply.')).toBeVisible();
+    expect(await screen.findByText('A silent reply.')).toBeVisible();
     expect(screen.queryByText('Audio unavailable for this reply.')).toBeNull();
   });
 
@@ -639,11 +687,10 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Hello');
+    await sendViaEnter('Hello');
     expect(screen.getByRole('alert')).toHaveTextContent('Groq took too long to reply.');
 
-    await sendViaEnter(input, 'Hello again');
+    await sendViaEnter('Hello again');
     expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream')).toHaveLength(2);
   });
 
@@ -652,7 +699,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     render(<App />);
 
-    await sendViaEnter(screen.getByPlaceholderText('Type your response...'), 'Hello');
+    await sendViaEnter('Hello');
     expect(screen.getByRole('alert')).toHaveTextContent('The tutor returned an empty reply.');
   });
 
@@ -665,7 +712,7 @@ describe('App — SSE event handling', () => {
       }));
       render(<App />);
 
-      await sendViaEnter(screen.getByPlaceholderText('Type your response...'), 'Hello');
+      await sendViaEnter('Hello');
       await act(async () => { await vi.advanceTimersByTimeAsync(25000); });
       expect(screen.getByRole('alert')).toHaveTextContent('The tutor took too long to reply.');
     } finally {
@@ -678,8 +725,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'My test question');
+    await sendViaEnter('My test question');
 
     await waitFor(() => {
       expect(screen.getByText('My test question')).toBeInTheDocument();
@@ -691,8 +737,7 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Hello');
+    await sendViaEnter('Hello');
 
     await waitFor(() => {
       expect(screen.getByText(/Well done!/i)).toBeInTheDocument();
@@ -704,9 +749,8 @@ describe('App — SSE event handling', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
     await expect(
-      act(async () => { await sendViaEnter(input, 'Hello'); })
+      sendViaEnter('Hello')
     ).resolves.not.toThrow();
   });
 });
@@ -721,7 +765,8 @@ describe('App — session clear', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const clearBtn = screen.getByText(/Clear/i);
+    openCallSettings();
+    const clearBtn = screen.getByRole('button', { name: 'Clear chat' });
     await act(async () => { fireEvent.click(clearBtn); });
 
     const clearCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/clear'));
@@ -734,18 +779,16 @@ describe('App — session clear', () => {
     await act(async () => { render(<App />); });
 
     // First add a message
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Something I said');
+    await sendViaEnter('Something I said');
     await waitFor(() => expect(screen.getByText('Something I said')).toBeInTheDocument());
 
     // Then clear
-    const clearBtn = screen.getByText(/Clear/i);
+    openCallSettings();
+    const clearBtn = screen.getByRole('button', { name: 'Clear chat' });
     await act(async () => { fireEvent.click(clearBtn); });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Chat history cleared/i)).toBeInTheDocument();
-      expect(screen.getByRole('log', { name: 'Chat messages' })).toBeEmptyDOMElement();
-    });
+    expect(screen.getByText(/Chat history cleared/i)).toBeInTheDocument();
+    expect(openTranscript().querySelectorAll('article')).toHaveLength(0);
   });
 });
 
@@ -759,8 +802,7 @@ describe('App — message accumulation', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Unique user prompt 123');
+    await sendViaEnter('Unique user prompt 123');
 
     await waitFor(() => {
       expect(screen.getByText('Unique user prompt 123')).toBeInTheDocument();
@@ -772,12 +814,10 @@ describe('App — message accumulation', () => {
     const App = await importApp();
     await act(async () => { render(<App />); });
 
-    const input = screen.getByPlaceholderText('Type your response...');
-    await sendViaEnter(input, 'Test clear input');
+    await sendViaEnter('Test clear input');
 
-    await waitFor(() => {
-      expect(input.value).toBe('');
-    });
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(openKeyboard()).toHaveValue('');
   });
 });
 

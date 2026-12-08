@@ -53,9 +53,9 @@ def choose_action(action: TurnAction, query: str, progress: QuizProgress | None)
     if action != "auto":
         return action
     message = query.strip().rstrip(".!?").casefold().replace("’", "'")
-    if re.fullmatch(r"(?:(?:please|let's) )?start (?:(?:a|the) )?(?:sales )?quiz", message):
+    if re.fullmatch(r"(?:(?:please|let's) )?start (?:(?:a|the) )?(?:sales )?(?:quiz|practice(?: session)?)", message):
         return "start"
-    if message in {"stop", "stop quiz", "end quiz", "quit quiz"} and progress:
+    if message in {"stop", "stop quiz", "end quiz", "quit quiz", "stop practice", "end practice"} and progress:
         return "end"
     if progress and re.fullmatch(r"(?:please )?(?:skip(?: this (?:scenario|question))?|next (?:scenario|question))", message):
         return "next"
@@ -158,12 +158,17 @@ async def tutor_events(
             return
 
         started = perf_counter()
+        yield {"type": "evaluating"}
         assessed = await assess_answer(scenario.question, scenario.document, query, metrics)
         metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
         feedback = None
         summary = f"I graded your answer to scenario {len(progress.asked_ids)} against its rubric."
         if assessed.feedback is not None:
-            feedback = {"scenario_id": scenario.id, **assessed.feedback.model_dump()}
+            rubric = scenario.document.partition("Rubric/Key Points:")[2].strip()
+            feedback = {
+                "scenario_id": scenario.id, **assessed.feedback.model_dump(),
+                "rubric": [criterion for criterion in re.split(r"(?:^|\s)\d+\.\s+", rubric) if criterion],
+            }
             summary = " ".join(part for part in (
                 summary, assessed.feedback.strength.strip(), assessed.feedback.next_step.strip(),
             ) if part)

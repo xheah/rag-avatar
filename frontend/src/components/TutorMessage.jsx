@@ -41,6 +41,7 @@ export function TutorMessage({ message }) {
     <article aria-label={isUser ? 'You' : 'Tutor'}
       className={isUser ? 'message-row message-row--user' : 'message-row'}>
       <div className="message-body">
+        <strong className="transcript-speaker">{isUser ? 'You' : 'Nathan'}</strong>
         {isUser
           ? <p className="message-copy message-copy--plain">{message.content}</p>
           : <>

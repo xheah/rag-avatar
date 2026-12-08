@@ -24,3 +24,9 @@ if (typeof window !== 'undefined') {
     window.cancelAnimationFrame = (id) => clearTimeout(id);
   }
 }
+
+// jsdom has the dialog element but may lack the top-layer methods.
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+}

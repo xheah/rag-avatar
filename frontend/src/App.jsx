@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import { AudioLines, ChevronDown, List, ScrollText } from 'lucide-react';
+import officeBackdrop from './assets/sales-office.webp?inline';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
-import { TutorMessage } from './components/TutorMessage';
-import { appendPhonemeCues, audioTimeAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
+import { CallStage, IconButton } from './components/CallStage';
+import { ConversationDrawer } from './components/ConversationDrawer';
+import { appendPhonemeCues, audioTimeAt, captionAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
 import { createSimliPcm, simliLeadIn, watchSimliOnset } from './components/simliAudio';
+import { readSimliStage } from './components/simliStage';
 import { useVideoAvatar } from './hooks/useVideoAvatar';
 import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
 const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
+const CAPTIONS_KEY = 'sales-tutor-captions';
 
 function reportTurn(turn) {
   if (!turn.traceId || !navigator.sendBeacon) return;
@@ -53,7 +57,14 @@ const STATUS = {
   listening: 'Listening',
   transcribing: 'Transcribing',
   preparing: 'Preparing reply',
-  speaking: 'Speaking',
+  speaking: 'Nathan speaking',
+  evaluating: 'Evaluating response',
+  detected: 'You’re speaking',
+  feedback: 'Feedback available',
+  complete: 'Practice complete',
+  ended: 'Practice ended',
+  error: 'Connection issue',
+  video: 'Connecting video',
 };
 
 function closeVoiceConnection(connection) {
@@ -95,6 +106,7 @@ function App() {
   const [theme, setTheme] = useState(readTheme);
   const [inputValue, setInputValue] = useState('');
   const [voiceState, setVoiceState] = useState('idle');
+  const [speechActive, setSpeechActive] = useState(false);
   const [voiceError, setVoiceError] = useState('');
   const [transcript, setTranscript] = useState('');
   const [replyState, setReplyState] = useState('idle');
@@ -102,7 +114,14 @@ function App() {
   const [chatFeedback, setChatFeedback] = useState(null);
   const [quiz, setQuiz] = useState(null);
   const [asking, setAsking] = useState(false);
+  const [drawer, setDrawer] = useState(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [line, setLine] = useState(null);
+  const [roundStart, setRoundStart] = useState(0);
+  const [recentScore, setRecentScore] = useState(null);
+  const [captions, setCaptions] = useState(() => localStorage.getItem(CAPTIONS_KEY) !== 'off');
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
+  const [videoStage, setVideoStage] = useState(null);
   const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo } = useVideoAvatar();
 
   const audioContextRef = useRef(null);
@@ -111,15 +130,36 @@ function App() {
   const nextTurnId = useRef(0);
   const clearPending = useRef(false);
   const chatLog = useRef(null);
+  const keyboardControl = useRef(null);
+  const captionHandoff = useRef(null);
   const composerInput = useRef(null);
   const followChat = useRef(true);
   const askRef = useRef(false);
   const spokenRef = useRef(spokenReplies);
 
-  const status = replyState === 'idle' ? voiceState : replyState;
   const voiceActive = voiceState !== 'idle';
+  const practicing = quiz?.phase === 'question';
+  const finishedPractice = quiz?.phase === 'complete' || quiz?.phase === 'ended';
+  const assessments = messages.filter(message => message.assessment && message.turnId >= roundStart);
+  const assessed = assessments.at(-1);
+  const idleStatus = quiz?.phase === 'complete' || quiz?.phase === 'ended' ? quiz.phase
+    : quiz?.feedback && !asking ? 'feedback' : 'idle';
+  const status = replyState !== 'idle' ? replyState : mode === 'connecting' ? 'video'
+    : speechActive ? 'detected' : voiceActive ? voiceState : voiceError || chatFeedback?.error ? 'error' : idleStatus;
 
   useEffect(() => { applyTheme(theme); }, [theme]);
+
+  useEffect(() => {
+    if (!line || line.speaker !== 'You') return;
+    const timer = setTimeout(() => setLine(current => current === line ? null : current), 4500);
+    return () => clearTimeout(timer);
+  }, [line]);
+
+  useEffect(() => {
+    if (!recentScore) return;
+    const timer = setTimeout(() => setRecentScore(null), 6500);
+    return () => clearTimeout(timer);
+  }, [recentScore]);
 
   const toggleTheme = () => {
     const next = otherTheme(theme);
@@ -154,6 +194,14 @@ function App() {
     if (turn.video) turn.video.onLost = null;
     activeReply.current = null;
     setReplyState('idle');
+    if (turn.streamFinished && !turn.canceled && turn.text && (!turn.mediaDuration || !turn.captionWords.length)) {
+      const fallback = { speaker: 'Nathan', text: turn.text };
+      // Leave a brief reading window for a submitted response when Nathan has no timed captions.
+      const delay = turn.input === 'control' ? 0 : 700 - (performance.now() - turn.startedAt);
+      if (delay > 0) captionHandoff.current = setTimeout(() => setLine(fallback), delay);
+      else setLine(fallback);
+    }
+    if (turn.summary && !clearPending.current) setDrawer(current => current ?? 'summary');
     reportTurn(turn);
   }, []);
 
@@ -177,13 +225,22 @@ function App() {
     return mouthAtTime(turn.audioChunks, turn.visemes, audioTimeAt(turn.audio, displayTime));
   }, []);
 
-  const cancelReply = useCallback(() => {
+  const clearUserCaption = useCallback(() => setLine(current => current?.speaker === 'You' ? null : current), []);
+
+  const readCaption = useCallback(() => {
+    const turn = activeReply.current;
+    if (turn?.audio?.state !== 'running') return '';
+    return captionAt(turn.audioChunks, turn.captionWords, audioTimeAt(turn.audio, performance.now()));
+  }, []);
+
+  const cancelReply = useCallback(({ quiet = false } = {}) => {
     const turn = activeReply.current;
     if (!turn) return;
+    turn.canceled = true;
     turn.controller.abort();
     stopReplyAudio(turn);
     finishReply(turn);
-    if (!turn.streamFinished) setChatFeedback({ message: 'Reply canceled.' });
+    if (!quiet && !turn.streamFinished) setChatFeedback({ message: 'Reply canceled.' });
   }, [finishReply]);
 
   const sendReply = useCallback(async (text, options = {}) => {
@@ -209,6 +266,7 @@ function App() {
       sources: new Set(),
       audioChunks: [],
       visemes: [],
+      captionWords: [],
       streamFinished: false,
     };
     activeReply.current = turn;
@@ -267,9 +325,11 @@ function App() {
       };
     }
     followChat.current = true;
+    clearTimeout(captionHandoff.current);
+    setLine(turn.input === 'control' ? null : { speaker: 'You', text });
     setChatFeedback(null);
     setReplyState('preparing');
-    if (options.id) updateReply(turn, { content: '', explanation: null });
+    if (options.id) updateReply(turn, { content: '', explanation: null, assessment: null });
     else setMessages(previous => [...previous,
       { role: 'user', key: `user-${id}`, content: text },
       { role: 'avatar', key: `tutor-${id}`, turnId: id, content: '' },
@@ -331,7 +391,9 @@ function App() {
           if (payload.type === 'error') {
             throw new Error(payload.message || 'The tutor couldn’t reply. Please try again.');
           }
-          if (payload.type === 'chunk' && typeof payload.content === 'string') {
+          if (payload.type === 'evaluating') {
+            setReplyState('evaluating');
+          } else if (payload.type === 'chunk' && typeof payload.content === 'string') {
             raw += payload.content;
             if (payload.format === 'text') content = raw.trim();
             else {
@@ -341,13 +403,24 @@ function App() {
             }
             if (content && turn.firstTextMs === undefined) {
               turn.firstTextMs = performance.now() - turn.startedAt;
+              setReplyState(state => state === 'evaluating' ? 'preparing' : state);
               publishText();
             } else if (turn.textFrame === undefined) turn.textFrame = requestAnimationFrame(publishText);
           } else if (payload.type === 'explanation') {
             updateReply(turn, { explanation: payload.content });
           } else if (payload.type === 'quiz' && payload.content) {
-            setQuiz(payload.content);
-            if (payload.content.phase === 'question') {
+            const nextQuiz = payload.content;
+            setQuiz(nextQuiz);
+            if (nextQuiz.feedback) {
+              updateReply(turn, { assessment: nextQuiz.feedback, assessmentNumber: nextQuiz.number - Number(nextQuiz.phase === 'question') });
+              setRecentScore({ score: nextQuiz.feedback.score });
+            }
+            turn.summary = nextQuiz.phase === 'complete' || nextQuiz.phase === 'ended';
+            if (nextQuiz.phase === 'question') {
+              if (nextQuiz.number === 1) {
+                setRoundStart(turn.id);
+                setRecentScore(null);
+              }
               askRef.current = false;
               setAsking(false);
             }
@@ -384,6 +457,17 @@ function App() {
             }
           } else if (payload.type === 'phoneme_timestamps' && turn.audio) {
             appendPhonemeCues(turn.visemes, payload.content, audioTimeAt(turn.audio, performance.now()));
+          } else if (payload.type === 'word_timestamps' && turn.audio) {
+            const { words, start, end } = payload.content ?? {};
+            if (!Array.isArray(words) || !Array.isArray(start) || !Array.isArray(end)) continue;
+            words.forEach((word, index) => {
+              const from = start[index], to = end[index];
+              if (typeof word !== 'string' || !Number.isFinite(from) || !Number.isFinite(to)) return;
+              const previous = turn.captionWords.at(-1);
+              if (!previous || from >= previous.start && (from !== previous.start || word !== previous.word)) {
+                turn.captionWords.push({ word, start: from, end: to });
+              }
+            });
           } else if (payload.type === 'done') {
             if (payload.status === 'canceled') {
               cancelReply();
@@ -399,6 +483,7 @@ function App() {
       if (!content) throw new Error('The tutor returned an empty reply. Please try again.');
       cancelAnimationFrame(turn.textFrame);
       publishText();
+      turn.text = content;
       if (turn.pendingAudio.length && !turn.sentVideoAudio) startVideoAudio();
       const hasAudio = turn.mediaDuration || turn.pendingAudio.length;
       if (spokenRef.current && speak && (turn.audioUnavailable || !hasAudio)) {
@@ -435,7 +520,8 @@ function App() {
     if (!text || activeReply.current || clearPending.current) return;
     setInputValue('');
     void sendReply(text);
-    composerInput.current?.focus({ preventScroll: true });
+    setKeyboardOpen(false);
+    keyboardControl.current?.focus({ preventScroll: true });
   };
 
   const stopVoiceMode = useCallback((error = '') => {
@@ -443,6 +529,7 @@ function App() {
     voiceRef.current = null;
     closeVoiceConnection(connection);
     setVoiceState('idle');
+    setSpeechActive(false);
     setTranscript('');
     setVoiceError(error);
   }, []);
@@ -496,6 +583,7 @@ function App() {
           setTranscript(preview);
         }
         if (result.speech_final) {
+          setSpeechActive(false);
           const finalText = connection.transcript || text;
           const speechFinalMs = connection.endAt === undefined ? undefined : performance.now() - connection.endAt;
           connection.transcript = '';
@@ -503,7 +591,7 @@ function App() {
           setTranscript('');
           setVoiceState('listening');
           if (finalText) {
-            cancelReply();
+            cancelReply({ quiet: true });
             void sendReply(finalText, { input: 'voice', speechFinalMs });
           }
         }
@@ -541,19 +629,29 @@ function App() {
           model: 'v5',
           baseAssetPath: '/',
           onnxWASMBasePath: '/',
+          // The small VAD model can run without spawning an ONNX worker.
+          ortConfig: ort => { ort.env.wasm.numThreads = 1; },
           getStream: async () => stream,
           pauseStream: async () => {},
           startOnLoad: false,
           positiveSpeechThreshold: 0.8,
           negativeSpeechThreshold: 0.3,
+          // Re-arm before transcription finalizes so the next turn can be interrupted too.
+          redemptionMs: 320,
           onSpeechStart: () => {
             if (!isCurrent() || channel.readyState !== 'open') return;
             connection.endAt = undefined;
-            cancelReply();
+            cancelReply({ quiet: true });
+            setSpeechActive(true);
             setVoiceState('transcribing');
           },
-          onSpeechEnd: () => { connection.endAt = performance.now(); },
+          onSpeechEnd: () => {
+            if (!isCurrent()) return;
+            connection.endAt = performance.now();
+            setSpeechActive(false);
+          },
           onVADMisfire: () => {
+            if (isCurrent()) setSpeechActive(false);
             if (isCurrent() && !connection.transcript) {
               setVoiceState('listening');
               setTranscript('');
@@ -585,9 +683,20 @@ function App() {
   useEffect(() => {
     const log = chatLog.current;
     if (log && followChat.current) log.scrollTop = log.scrollHeight;
-  }, [messages]);
+  }, [messages, drawer]);
+
+  useEffect(() => {
+    const log = chatLog.current;
+    if (!log || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(() => {
+      if (followChat.current) log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [drawer]);
 
   useEffect(() => () => {
+    clearTimeout(captionHandoff.current);
     const turn = activeReply.current;
     activeReply.current = null;
     turn?.controller.abort();
@@ -608,7 +717,12 @@ function App() {
     setClearing(true);
     cancelReply();
     setChatFeedback(null);
+    clearTimeout(captionHandoff.current);
+    setLine(null);
+    setRecentScore(null);
+    setDrawer(null);
     if (voiceRef.current) voiceRef.current.transcript = '';
+    setSpeechActive(false);
     setTranscript('');
     setVoiceState(state => state === 'transcribing' ? 'listening' : state);
     try {
@@ -623,7 +737,6 @@ function App() {
       setAsking(false);
       askRef.current = false;
       setChatFeedback({ message: 'Chat history cleared.' });
-      composerInput.current?.focus({ preventScroll: true });
     } catch {
       setChatFeedback({ message: 'Chat couldn’t be cleared. Please try again.', error: true });
     } finally {
@@ -647,134 +760,94 @@ function App() {
   const runPracticeAction = (action, text) => {
     askRef.current = false;
     setAsking(false);
+    setDrawer(null);
     void sendReply(text, { action, input: 'control' });
-    composerInput.current?.focus({ preventScroll: true });
   };
-  const toggleAsking = () => {
-    askRef.current = quiz?.scenario ? !askRef.current : true;
-    setAsking(askRef.current);
-    composerInput.current?.focus({ preventScroll: true });
+  const selectMode = next => {
+    askRef.current = next;
+    setAsking(next);
+    clearTimeout(captionHandoff.current);
+    setLine(null);
+  };
+  const toggleCaptions = () => {
+    const next = !captions;
+    setCaptions(next);
+    localStorage.setItem(CAPTIONS_KEY, next ? 'on' : 'off');
   };
   const isBusy = clearing || replyState !== 'idle';
 
+
+  const avatar = (
+    <div className="stage-media" aria-hidden="true">
+      <img className="avatar-stage__backdrop" src={officeBackdrop} alt="" fetchPriority="high" hidden={mode === 'video'} />
+      <div className="portrait">
+        <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
+          onLoadedMetadata={() => void playVideo()}
+          onLoadedData={({ currentTarget }) => setVideoStage(readSimliStage(currentTarget))} />
+        {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech} />}
+        <audio ref={audio} autoPlay muted onVolumeChange={({ currentTarget }) => {
+          if (!currentTarget.muted) currentTarget.muted = true;
+          if (currentTarget.volume !== 0) currentTarget.volume = 0;
+        }} />
+      </div>
+    </div>
+  );
+
   return (
-    <div className="session">
+    <div className="session training-workspace">
       <header className="session-header">
-        <h1>Sales Tutor</h1>
-        <div className="session-actions">
-          <button type="button" onClick={toggleTheme} className="button button--quiet">{themeAction(theme)}</button>
-          <button type="button" onClick={handleClear} disabled={clearing} className="button button--quiet">
-            {clearing ? 'Clearing…' : 'Clear chat'}
-          </button>
+        <div className="session-brand">
+          <AudioLines size={19} aria-hidden="true" />
+          <h1>Sales Tutor</h1>
         </div>
+        <div className="mode-switch" role="group" aria-label="Training mode">
+          <button className="mode-option" type="button" aria-pressed={!asking} onClick={() => selectMode(false)}>Practice</button>
+          <button className="mode-option" type="button" aria-pressed={asking} onClick={() => selectMode(true)}>Ask Nathan</button>
+        </div>
+        <button className="button transcript-control" type="button" aria-label="Open transcript"
+          aria-haspopup="dialog" title="Open transcript" onClick={() => setDrawer('transcript')}>
+          <List size={18} aria-hidden="true" /><span>Transcript</span>
+        </button>
       </header>
 
       <main className="session-body">
-        <section aria-label="Voice controls" className="voice-panel">
-          <div className="portrait" aria-hidden="true">
-            <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
-              onLoadedMetadata={() => void playVideo()} />
-            {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech} />}
-            <audio ref={audio} autoPlay muted onVolumeChange={({ currentTarget }) => {
-              if (!currentTarget.muted) currentTarget.muted = true;
-              if (currentTarget.volume !== 0) currentTarget.volume = 0;
-            }} />
-          </div>
-          <div className="voice-info">
-            <div className="voice-heading">
-              <p role="status" className="status" data-state={status}>{STATUS[status]}</p>
-              <button type="button" onClick={() => void toggleAvatar()} className="button button--quiet" disabled={isBusy}>
-                {mode === 'connecting' ? 'Cancel video' : mode === 'video' ? 'Use Rive avatar' : 'Try video avatar'}
+        <CallStage avatar={avatar} mode={mode} videoStage={videoStage} status={status} statusLabel={STATUS[status]}
+          voiceActive={voiceActive} micReady={voiceActive && voiceState !== 'connecting'}
+          micAvailable={typeof navigator.mediaDevices?.getUserMedia === 'function'}
+          speechActive={speechActive} voiceError={voiceError} onMic={() => void toggleVoiceMode()}
+          spokenReplies={spokenReplies} onSound={toggleSpokenReplies} captions={captions} onCaptions={toggleCaptions}
+          readCaption={readCaption} onSpokenCaption={clearUserCaption} transcript={transcript} line={line} onAvatar={() => void toggleAvatar()}
+          videoNotice={mode === 'connecting' ? notice || 'Requesting a Simli session…' : notice}
+          needsPlay={needsPlay} onPlay={() => void playVideo()} busy={isBusy} replyState={replyState}
+          onStop={() => cancelReply()} practicing={practicing} asking={asking}
+          onStart={() => runPracticeAction('start', 'Start quiz')} onEnd={() => runPracticeAction('end', 'End practice')}
+          keyboardOpen={keyboardOpen} keyboardControl={keyboardControl} onKeyboard={setKeyboardOpen}
+          composer={{ composerInput, inputValue, onInput: setInputValue, onSubmit: submitText }}
+          themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={handleClear}
+          feedback={chatFeedback} onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
+          context={!asking && <div className="stage-context">
+            {practicing && <button className="button stage-chip" type="button" aria-haspopup="dialog"
+              onClick={() => setDrawer('scenario')}>
+              Scenario {quiz.number} of {quiz.total}<ChevronDown size={14} aria-hidden="true" />
+            </button>}
+            {finishedPractice && <button className="button stage-chip" type="button" aria-haspopup="dialog"
+              onClick={() => setDrawer('summary')}>
+              <ScrollText size={15} aria-hidden="true" />Practice summary
+            </button>}
+            {assessed && !finishedPractice && (
+              <button className="button stage-chip" type="button" aria-haspopup="dialog"
+                onClick={() => setDrawer('feedback')}>
+                {recentScore && <strong>{recentScore.score}%</strong>} View feedback
               </button>
-            </div>
-            <div className="voice-actions">
-              <button type="button" onClick={toggleVoiceMode} className="button">
-                {voiceActive ? <Mic size={16} strokeWidth={1.75} aria-hidden="true" /> : <MicOff size={16} strokeWidth={1.75} aria-hidden="true" />}
-                {voiceActive ? 'Turn mic off' : 'Turn mic on'}
-              </button>
-              <button type="button" onClick={toggleSpokenReplies} className="button"
-                aria-label="Spoken replies" aria-pressed={spokenReplies}>
-                {spokenReplies ? <Volume2 size={16} aria-hidden="true" /> : <VolumeX size={16} aria-hidden="true" />}
-                {spokenReplies ? 'Sound on' : 'Sound off'}
-              </button>
-              {replyState !== 'idle' && (
-                <button type="button" onClick={() => {
-                  cancelReply();
-                  composerInput.current?.focus({ preventScroll: true });
-                }} className="button button--quiet">
-                  {replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'}
-                </button>
-              )}
-            </div>
-          </div>
-          {transcript && <div role="region" aria-label="Live transcript" className="live-transcript">{transcript}</div>}
-          {voiceError && <p role="alert" className="error">{voiceError}</p>}
-          {(mode === 'connecting' || notice) && (
-            <div aria-live="polite" className="avatar-notice notice">
-              {notice || 'Requesting a Simli session…'}
-              {needsPlay && <button type="button" className="button" onClick={() => void playVideo()}>Play video</button>}
-            </div>
-          )}
-        </section>
+            )}
+          </div>} />
 
-        <section aria-label="Sales Tutor chat" className="chat">
-          <div className="lesson-toolbar">
-            {quiz?.scenario && (
-              <div className="lesson-question">
-                {quiz.number && quiz.total && <h2>Scenario {quiz.number} of {quiz.total}</h2>}
-                <p>{quiz.scenario}</p>
-              </div>
-            )}
-            <div className="lesson-actions">
-              {quiz?.scenario ? (
-                <>
-                  <button type="button" className="button" disabled={isBusy}
-                    onClick={() => runPracticeAction('next', 'Skip scenario')}>
-                    Skip scenario
-                  </button>
-                  <button type="button" className="button button--quiet" disabled={isBusy}
-                    onClick={() => runPracticeAction('end', 'End practice')}>End practice</button>
-                </>
-              ) : (
-                <button type="button" className="button button--primary" disabled={isBusy}
-                  onClick={() => runPracticeAction('start', 'Start quiz')}>Start quiz</button>
-              )}
-              <button type="button" className="button button--quiet" onClick={toggleAsking} disabled={clearing}>
-                {asking && quiz?.scenario ? 'Back to practice' : 'Ask Nathan'}
-              </button>
-            </div>
-          </div>
-          <div role="log" aria-label="Chat messages" className="chat-log" ref={chatLog} tabIndex={0}
-            onScroll={({ currentTarget }) => {
-              const { scrollTop, scrollHeight, clientHeight } = currentTarget;
-              followChat.current = scrollHeight - scrollTop - clientHeight < 64;
-            }}>
-            {messages.map(message => <TutorMessage key={message.key} message={message} />)}
-          </div>
-
-          <form onSubmit={submitText} className="composer">
-            {chatFeedback && (
-              <p role={chatFeedback.error ? 'alert' : undefined} aria-live={chatFeedback.error ? undefined : 'polite'}
-                className={chatFeedback.error ? 'error' : 'notice'}>{chatFeedback.message}</p>
-            )}
-            {chatFeedback?.retry && (
-              <button type="button" className="button retry-reply" disabled={isBusy}
-                onClick={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}>Retry reply</button>
-            )}
-            <div className="composer-controls">
-              <textarea rows={1} maxLength={4000} ref={composerInput} aria-label="Your response"
-                placeholder={asking ? 'Ask a sales question…' : 'Type your response...'}
-                value={inputValue} onChange={event => setInputValue(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submitText(event);
-                }} />
-              <button type="submit" aria-label="Send response" className="button button--primary"
-                disabled={!inputValue.trim() || replyState !== 'idle' || clearing}>
-                Send
-              </button>
-            </div>
-          </form>
-        </section>
+        <ConversationDrawer view={drawer} onClose={() => setDrawer(null)} messages={messages} chatLog={chatLog}
+          onScroll={({ currentTarget }) => {
+            const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+            followChat.current = scrollHeight - scrollTop - clientHeight < 64;
+          }} quiz={quiz} busy={isBusy} onSkip={() => runPracticeAction('next', 'Skip scenario')}
+          assessed={assessed} assessments={assessments} />
       </main>
     </div>
   );

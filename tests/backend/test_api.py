@@ -58,6 +58,7 @@ class TestTutorAPI:
             assert json.loads(request.content) == {
                 "faceId": face_override or "03ce3ee8-db97-4150-a333-8f643d48fee9",
                 "maxSessionLength": 300, "maxIdleTime": 60,
+                "streaming_width": 1280, "streaming_height": 720,
             }
             return Response(200, json={"session_token": "session-token", "warnings": ["private"]})
 
@@ -156,6 +157,7 @@ class TestTutorAPI:
         assert first["quiz"]["feedback"] is None
 
         graded = await send(async_client, session, "I’d acknowledge the cost and ask about value.", turn_id="answer-1")
+        assert graded[0]["type"] == "evaluating"
         quiz = public_event(graded, "quiz")
         assert quiz["phase"] == "question"
         assert quiz["number"] == 2
@@ -340,10 +342,10 @@ class TestTurnLifecycle:
             async for _ in initial:
                 pass
         async with aclosing(turn_events("I would ask about value", session)) as stream:
-            next_event = asyncio.create_task(anext(stream))
+            assert (await asyncio.wait_for(anext(stream), timeout=0.5))["type"] == "evaluating"
             await asyncio.wait_for(scoring.wait(), timeout=0.5)
             app_state.get_cancel_event(session).set()
-            assert (await asyncio.wait_for(next_event, timeout=0.5))["status"] == "canceled"
+            assert (await asyncio.wait_for(anext(stream), timeout=0.5))["status"] == "canceled"
         assert exited.is_set()
         assert app_state.get_quiz_progress(session).active_id == "scenario_1"
 

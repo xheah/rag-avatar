@@ -18,11 +18,13 @@ Open http://127.0.0.1:8000. Update the React build after changing the frontend. 
 
 Set `GROQ_API_KEY` for coaching and rubric assessment. Set `CARTESIA_API_KEY` for spoken replies and `DEEPGRAM_API_KEY` for the microphone. The app starts without keys so the website, scenario selection, and local retrieval can be tested. Use `/readyz` to check which providers are configured.
 
+Choose **Practice** for scored scenarios or **Ask Nathan** for open-ended coaching. Turn on the microphone to speak or open the keyboard control to type. Subtitles sit over the avatar while you talk. Use **Transcript** to revisit the conversation, the scenario indicator for the current objection and skip action, and **View feedback** to review assessment details. A practice round ends with its recorded results.
+
 ### Try the Simli video avatar
 
 Add `SIMLI_API_KEY` to the backend environment. If you use Proton Pass, add `SIMLI_API_KEY=pass://SHARE_ID/ITEM_ID/FIELD` to your local `.env.pass` using your actual item reference, then restart `./run.sh`. Keep `CARTESIA_API_KEY` configured. Sales Tutor uses Simli’s Daniel preset by default. Set `SIMLI_FACE_ID` to choose another face. Cartesia synthesizes spoken replies in English in both avatar modes.
 
-Click **Try video avatar**, leave **Sound on**, and start a practice turn. Both avatars play the same original Cartesia audio in the browser. Simli receives a 16 kHz copy for lip sync, and the browser uses the muted WebRTC audio track to time the start of local playback. The Rive avatar is the default and returns if the video connection fails or expires. **Use Rive avatar** ends the video session. Each video session is capped at five minutes with a one-minute idle timeout. Video sessions use your Simli account quota.
+In **Call settings**, select **Photorealistic**, then choose **Start practice**. Both avatars play the original Cartesia audio in the browser. Simli receives a 16 kHz copy for lip sync, and the browser uses the muted WebRTC audio track to time the start of local playback. Select **Animated** to end the video session and switch back to Rive. Rive opens by default and returns if the video connection fails or expires. Each video session is capped at five minutes with a one-minute idle timeout and uses your Simli account quota.
 
 ## Content and evaluation
 

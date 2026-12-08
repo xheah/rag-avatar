@@ -78,7 +78,7 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
                         "language": "en",
                         "voice": {"mode": "id", "id": CARTESIA_VOICE_ID},
                         "output_format": {"container": "raw", "encoding": encoding, "sample_rate": sample_rate},
-                        "add_phoneme_timestamps": True, "continue": batch is not None,
+                        "add_phoneme_timestamps": True, "add_timestamps": True, "continue": batch is not None,
                     }))
                     if batch is None:
                         return
@@ -99,6 +99,8 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
                             })
                         case "phoneme_timestamps" if event.get("phoneme_timestamps"):
                             await emit({"type": "phoneme_timestamps", "content": event["phoneme_timestamps"]})
+                        case "timestamps" if event.get("word_timestamps"):
+                            await emit({"type": "word_timestamps", "content": event["word_timestamps"]})
                         case "done":
                             return
                         case "error":

@@ -101,6 +101,17 @@ function latestAt(entries, time) {
   return first - 1;
 }
 
+export function captionAt(chunks, words, time) {
+  const chunk = chunks[latestAt(chunks, time)];
+  if (!chunk || time >= chunk.end) return '';
+  const speechTime = chunk.mediaStart + time - chunk.start;
+  const index = latestAt(words, speechTime);
+  if (index < 0 || speechTime > words[index].end + 0.55) return '';
+  const first = index - (index % 7);
+  return words.slice(first, first + 7).map(cue => cue.word).join(' ')
+    .replace(/\s+([,.!?;:])/g, '$1');
+}
+
 function phonemePose(cue, time) {
   const glide = VOWEL_GLIDES[cue.shape];
   if (!glide) return SHAPES[cue.shape];

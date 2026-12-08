@@ -106,6 +106,8 @@ async def turn_events(
                                 await publish_text(event["content"])
                             case "outcome":
                                 next_progress, route = event["progress"], event["route"]
+                            case "evaluating":
+                                await output.put(event)
                             case "explanation" | "quiz":
                                 result[event["type"]] = event["content"]
                 if not result["text"].strip():
@@ -166,5 +168,8 @@ async def turn_events(
         if not orchestrator.done():
             canceled.set()
             orchestrator.cancel()
-        await asyncio.gather(orchestrator, return_exceptions=True)
-        active_turns -= 1
+        try:
+            await asyncio.gather(orchestrator, return_exceptions=True)
+        finally:
+            # A disconnected SSE client can cancel the cleanup await as well.
+            active_turns -= 1
