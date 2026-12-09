@@ -51,6 +51,7 @@ def open_transcript(page: Page) -> None:
 def clear_chat(page: Page) -> None:
     page.get_by_label("Call settings").click()
     page.locator(CLEAR_SEL).click()
+    page.get_by_role("alertdialog", name="Clear chat history").get_by_role("button", name="Delete history").click()
 
 
 def wait_for_ready(page: Page, timeout: int = 90_000) -> None:

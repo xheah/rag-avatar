@@ -203,8 +203,6 @@ def test_text_practice_drawers_and_completed_round(practice_server, text_browser
             "Acknowledge and validate the objection.",
         )
         page.keyboard.press("Escape")
-        page.reload()
-        expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 2", exact=True)).to_be_visible()
         page.get_by_role("button", name="Next scenario").click()
         expect(page.get_by_text("Scenario 2 of 10", exact=True)).to_be_visible()
 
@@ -225,7 +223,7 @@ def test_text_practice_drawers_and_completed_round(practice_server, text_browser
         page.set_viewport_size({"width": 1280, "height": 800})
         answer = drawer.get_by_role("article", name="Tutor").last.locator(".message-copy")
         expect(answer).to_contain_text("You compared features fairly.")
-        thinking = drawer.get_by_text("Thinking", exact=True).last
+        thinking = drawer.get_by_text("Reply details", exact=True).last
         details = thinking.locator("xpath=..")
         expect(details).to_have_js_property("open", False)
         thinking.focus()
@@ -270,6 +268,7 @@ def test_text_practice_drawers_and_completed_round(practice_server, text_browser
         expect(page.get_by_role("button", name="Type a response")).to_be_focused()
         page.get_by_label("Call settings").click()
         page.get_by_role("button", name="Clear chat").click()
+        page.get_by_role("alertdialog", name="Clear chat history").get_by_role("button", name="Delete history").click()
         expect(page.get_by_text("Chat history cleared.")).to_be_visible()
         expect(open_transcript(page).get_by_role("article")).to_have_count(0)
     finally:
@@ -386,7 +385,7 @@ def test_voice_practice_uses_the_same_feedback_and_can_stop_audio(practice_serve
     drawer = open_transcript(page)
     answer = drawer.get_by_role("article", name="Tutor").last.locator(".message-copy")
     expect(answer).to_contain_text("Ask what outcome would justify the cost.")
-    drawer.get_by_text("Thinking", exact=True).last.click()
+    drawer.get_by_text("Reply details", exact=True).last.click()
     expect(drawer.get_by_text("Clarify what the prospect needs.", exact=True)).to_be_visible()
 
 
@@ -437,6 +436,36 @@ def test_spoken_interrupt_cancels_audio_then_a_pending_grade(practice_server, vo
     expect(drawer.get_by_text("Ask what outcome would justify the cost.", exact=False)).to_have_count(1)
 
 
+def test_reload_opens_ready_screen_and_keeps_practice_history(practice_server, text_browser):
+    url, _, _ = practice_server
+    page = text_browser.new_page()
+    try:
+        page.goto(url)
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_role("button", name="Start practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        send_text(page, "I would acknowledge the price and ask about value.")
+        expect(page.get_by_role("button", name="Review feedback")).to_be_visible()
+
+        page.reload()
+        transcript = open_transcript(page)
+        transcript.get_by_role("button", name="Practice history").click()
+        history = page.get_by_role("dialog", name="Practice history")
+        expect(history.get_by_role("button", name="Scenario 1 · Attempt 1 50%")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("button", name="Start practice")).to_be_enabled()
+        expect(page.get_by_role("button", name="End practice")).to_have_count(0)
+        expect(page.get_by_label("Nathan’s speech captions")).to_have_count(0)
+
+        send_text(page, "How do I handle a price objection?")
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Ask what outcome would justify a higher price.")
+        page.get_by_role("button", name="Start practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 1", exact=True)).to_be_visible()
+    finally:
+        page.close()
+
+
 def test_drawer_slides_from_screen_edge_and_restores_focus(practice_server, text_browser):
     url, _, _ = practice_server
     page = text_browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="no-preference")
@@ -481,5 +510,63 @@ def test_drawer_slides_from_screen_edge_and_restores_focus(practice_server, text
         expect(drawer).to_have_count(0)
         expect(opener).to_be_focused()
         assert page.evaluate("window.drawerSlides.length") == 4
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("viewport", [
+    {"width": 1280, "height": 800}, {"width": 320, "height": 400}, {"width": 736, "height": 360},
+])
+def test_response_input_grows_with_wrapping_and_scrolls_at_its_limit(practice_server, text_browser, viewport):
+    url, _, _ = practice_server
+    page = text_browser.new_page(viewport=viewport)
+    try:
+        page.goto(url)
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_role("button", name="Start practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        page.get_by_role("button", name="Type a response").click()
+        box = page.get_by_role("textbox", name="Your response")
+        initial = box.bounding_box()
+        box.fill("This sentence wraps automatically as the learner types. " * 5)
+        grown = box.bounding_box()
+        assert grown["height"] > initial["height"]
+        assert grown["width"] == initial["width"]
+        box.fill("draft")
+        box.press("Shift+Enter")
+        box.press("Shift+Enter")
+        expect(box).to_have_value("draft\n\n")
+        assert box.bounding_box()["height"] > initial["height"]
+        box.fill("A longer draft with more lines. " * 100)
+        cap = box.bounding_box()["height"]
+        assert box.evaluate("node => node.scrollHeight > node.clientHeight")
+        assert cap <= 192
+        expect(box).to_be_in_viewport(ratio=1.0)
+        expect(page.get_by_role("button", name="Send response")).to_be_in_viewport(ratio=1.0)
+        expect(page.get_by_role("button", name="End practice")).to_be_in_viewport(ratio=1.0)
+        top = page.locator(".stage-top").bounding_box()
+        caption = page.locator(".speech-caption").bounding_box()
+        assert top["y"] + top["height"] <= caption["y"]
+        box.fill("")
+        assert box.bounding_box()["height"] == initial["height"]
+    finally:
+        page.close()
+
+
+
+def test_silent_reply_stays_readable_with_captions_off(practice_server, text_browser):
+    url, _, _ = practice_server
+    page = text_browser.new_page(viewport={"width": 375, "height": 812})
+    try:
+        page.goto(url)
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_role("button", name="Captions").click()
+        page.get_by_role("button", name="Start practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        expect(page.get_by_role("button", name="Captions")).to_have_attribute("aria-pressed", "false")
+        send_text(page, "I would acknowledge the price and ask about value.")
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Ask what outcome")
+        page.get_by_role("button", name="Review feedback").click()
+        expect(page.get_by_role("dialog", name="Assessment feedback")).to_contain_text("50%")
     finally:
         page.close()

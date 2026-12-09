@@ -3,25 +3,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const TOKEN_TIMEOUT_MS = 8000;
 // Simli gives each attempt 15 seconds, with a short backoff before the first retry.
 const STREAM_TIMEOUT_MS = 35000;
-const VIDEO_UNAVAILABLE = 'Video avatar disconnected. The Rive avatar is ready.';
+const VIDEO_UNAVAILABLE = 'Video avatar disconnected. The animated avatar is ready.';
 
 function startupMessage(error) {
   const reason = error instanceof Error ? error.message : String(error);
   if (reason.includes('INVALID_FACE_ID')) {
-    return 'Simli rejected the avatar face. Check SIMLI_FACE_ID on the backend.';
+    return 'This video avatar is unavailable. The animated avatar is ready.';
   }
   if (reason.includes('SESSION_TOKEN_EXPIRED')) {
     return 'The Simli session expired before connecting. Try video again.';
   }
-  return 'Couldn’t start the Simli video stream. The Rive avatar is ready.';
+  return 'Couldn’t start the Simli video stream. The animated avatar is ready.';
 }
 
 function timeoutMessage(session) {
   if (session.playBlocked) return 'Your browser blocked video playback. Try video again and select Play video.';
-  if (session.video.srcObject) return 'Simli connected, but the browser didn’t play a video frame. The Rive avatar is ready.';
-  if (session.joinFailed) return 'The browser couldn’t join Simli’s WebRTC room. The Rive avatar is ready.';
-  if (session.roomReceived) return 'Simli’s WebRTC room didn’t deliver a video track. The Rive avatar is ready.';
-  return 'Couldn’t open the Simli video connection. The Rive avatar is ready.';
+  if (session.video.srcObject) return 'Simli connected, but the browser didn’t play a video frame. The animated avatar is ready.';
+  if (session.joinFailed) return 'The browser couldn’t join Simli’s WebRTC room. The animated avatar is ready.';
+  if (session.roomReceived) return 'Simli’s WebRTC room didn’t deliver a video track. The animated avatar is ready.';
+  return 'Couldn’t connect the video avatar. The animated avatar is ready.';
 }
 
 function release(session) {
@@ -87,7 +87,7 @@ export function useVideoAvatar(reportEvent) {
       if (current.current !== session || session.ready) return;
       session.playBlocked = false;
       setNeedsPlay(false);
-      setNotice('Waiting for Simli video…');
+      setNotice('Connecting video…');
       showVideo(session);
     } catch (error) {
       if (current.current !== session || session.ready || error.name !== 'NotAllowedError') return;
@@ -121,23 +121,23 @@ export function useVideoAvatar(reportEvent) {
     try {
       const response = await fetch('/api/avatar/video', { method: 'POST', signal: session.controller.signal });
       if (response.status === 503) {
-        fail('Set SIMLI_API_KEY and CARTESIA_API_KEY on the backend to try video.');
+        fail('Video isn’t configured for this workspace. The animated avatar is ready.');
         return;
       }
       if (!response.ok) {
-        fail(`Couldn’t request a Simli session (HTTP ${response.status}). The Rive avatar is ready.`);
+        fail(`Couldn’t start the video avatar. The animated avatar is ready.`);
         return;
       }
       ({ session_token: token } = await response.json());
       if (typeof token !== 'string' || !token) throw new Error('Missing video session token');
     } catch {
-      fail('Couldn’t request a Simli session. The Rive avatar is ready.');
+      fail('Couldn’t request a Simli session. The animated avatar is ready.');
       return;
     }
 
     if (current.current !== session) return;
     clearTimeout(session.timeout);
-    setNotice('Waiting for Simli video…');
+    setNotice('Connecting video…');
     session.timeout = setTimeout(
       () => fail(timeoutMessage(session)),
       STREAM_TIMEOUT_MS,

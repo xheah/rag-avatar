@@ -1,5 +1,18 @@
 @import "../../src/static/style.css";
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { color-scheme: dark; --paper: #181917; }
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The interactive workspace has its own palette. The shared text client remains independent. */
 .training-workspace {
   --paper: #f4f3ef;
@@ -46,9 +59,20 @@
 
 .training-workspace {
   --stage-gap: clamp(var(--space-2), 1.2vw, var(--space-4));
-  --overlay: #171916ed;
-  --overlay-border: #ffffff38;
+  --overlay: #181e1bf2;
+  --overlay-border: #ffffff33;
+  --overlay-hover: #313b35;
+  --overlay-selected: #32453a;
   --stage-focus: #c5ebd1;
+  --stage-primary: #c5ebd1;
+  --stage-primary-hover: #def2e4;
+  --stage-on-primary: #162a1e;
+  --stage-error: #ffc2b8;
+  --stage-radius: .75rem;
+  --stage-edge: clamp(var(--space-2), 1.65vw, var(--space-5));
+  --stage-bottom-edge: max(var(--space-3), env(safe-area-inset-bottom));
+  --motion-quick: 140ms ease;
+  --motion-panel: 240ms cubic-bezier(.25, .7, .25, 1);
   min-block-size: 0;
   overflow: hidden;
 }
@@ -85,7 +109,7 @@
 }
 
 .mode-option {
-  min-block-size: 2rem;
+  min-block-size: 2.25rem;
   padding: 0 var(--space-3);
   border: 1px solid transparent;
   border-radius: calc(var(--radius) - 2px);
@@ -101,7 +125,8 @@
   color: var(--ink);
   font-weight: 650;
 }
-.mode-option:hover { color: var(--ink); }
+.mode-option:hover:not(:disabled) { color: var(--ink); }
+.mode-option:disabled { cursor: default; }
 
 .training-workspace .transcript-control { justify-self: end; border-color: transparent; }
 .training-workspace .session-body {
@@ -114,10 +139,12 @@
   position: relative;
   isolation: isolate;
   container-type: size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   inline-size: 100%;
   min-block-size: 0;
   overflow: hidden;
-  border-radius: var(--radius);
+  border-radius: var(--stage-radius);
   background: var(--video-surface);
   color: var(--video-ink);
 }
@@ -164,17 +191,21 @@
 .avatar-frame__canvas[data-ready='false'] { opacity: 0; }
 
 .stage-top {
-  position: absolute;
-  inset: clamp(var(--space-2), 2.1vw, var(--space-6)) clamp(var(--space-2), 2.1vw, var(--space-6)) auto;
+  position: relative;
+  grid-row: 1;
+  margin: var(--stage-edge) var(--stage-edge) 0;
   display: flex;
   align-items: start;
   justify-content: space-between;
   gap: var(--space-2);
+  pointer-events: none;
 }
+.stage-top > * { pointer-events: auto; }
 .participant {
   display: grid;
-  gap: 1px;
+  gap: 2px;
   padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--overlay-border);
   background: var(--overlay);
   border-radius: var(--radius);
 }
@@ -185,7 +216,7 @@
   gap: var(--space-2);
   font-size: .75rem;
   color: var(--video-muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .stage-status i {
   inline-size: .4rem;
@@ -202,7 +233,9 @@
 .practice-progress {
   display: grid;
   justify-items: end;
+  min-inline-size: 0;
   padding: var(--space-2) var(--space-3) 0;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--radius);
   background: var(--overlay);
   text-align: end;
@@ -213,6 +246,7 @@
   justify-content: end;
   column-gap: var(--space-2);
   font-size: .8rem;
+  font-variant-numeric: tabular-nums;
 }
 .practice-progress__count strong { font-weight: 650; }
 .practice-progress__count span { color: var(--video-muted); }
@@ -220,6 +254,7 @@
   padding: var(--space-1) 0;
   color: var(--video-ink);
   font-size: .8rem;
+  min-block-size: 2rem;
   text-decoration: underline;
   text-underline-offset: .2em;
 }
@@ -235,8 +270,9 @@
 .training-workspace .stage-chip:hover { background: #292d27; }
 
 .stage-bottom {
-  position: absolute;
-  inset: auto 0 max(var(--space-4), env(safe-area-inset-bottom)) 0;
+  position: relative;
+  grid-row: 3;
+  margin-block-end: var(--stage-bottom-edge);
   display: grid;
   justify-items: center;
   align-content: end;
@@ -256,24 +292,25 @@
   padding: var(--space-1);
   border: 1px solid var(--overlay-border);
   border-radius: .75rem;
-  background: #171916;
+  background: var(--overlay);
 }
 .practice-actions .button {
   border-color: var(--overlay-border);
-  background: #303630;
+  background: var(--overlay-selected);
   color: var(--video-ink);
 }
-.practice-actions .button:hover:not(:disabled) { background: #404940; }
+.practice-actions .button:hover:not(:disabled) { background: var(--overlay-hover); }
 .practice-actions .button--primary {
-  border-color: var(--stage-focus);
-  background: var(--stage-focus);
-  color: #172c20;
+  border-color: var(--stage-primary);
+  background: var(--stage-primary);
+  color: var(--stage-on-primary);
 }
-.practice-actions .button--primary:hover:not(:disabled) { background: #def2e4; }
+.practice-actions .button--primary:hover:not(:disabled) { background: var(--stage-primary-hover); }
 .practice-actions .button--quiet { border-color: transparent; background: transparent; }
 .practice-actions .button:disabled { opacity: .55; }
 
 .stage-notice:empty { display: none; }
+.stage-notice:has([role="alert"]) { border-inline-start: 2px solid var(--stage-error); }
 .stage-notice {
   display: flex;
   flex-wrap: wrap;
@@ -296,11 +333,23 @@
 }
 
 .speech-caption {
-  max-inline-size: min(100%, 44rem);
+  max-inline-size: min(100%, 42rem);
   padding: var(--space-2) clamp(var(--space-3), 2vw, var(--space-5));
   border-radius: var(--radius);
-  background: #111411e8;
+  background: #101613f5;
   text-align: center;
+}
+.caption-heading { display: flex; align-items: center; justify-content: center; gap: var(--space-3); }
+.caption-heading:has(.caption-transcript) { justify-content: space-between; }
+.caption-transcript {
+  padding: 0;
+  min-block-size: 1.75rem;
+  background: transparent;
+  border: 0;
+  color: var(--stage-focus);
+  font-size: .75rem;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .caption-speaker {
   display: block;
@@ -310,7 +359,7 @@
 }
 .speech-caption[data-speaker='You'] .caption-speaker { color: var(--stage-focus); }
 .caption-copy {
-  font-size: clamp(1rem, 1.55vw, 1.45rem);
+  font-size: clamp(1rem, 1.38vw, 1.25rem);
   line-height: 1.35;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -325,11 +374,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   white-space: pre-line;
+  scrollbar-width: thin;
 }
+.speech-caption:has(.caption-transcript) .caption-copy { text-align: start; }
 
 .stage-composer {
   display: flex;
-  align-items: center;
+  align-items: end;
   gap: var(--space-2);
   inline-size: min(100%, 40rem);
   padding: var(--space-2);
@@ -338,28 +389,62 @@
   background: var(--surface);
   color: var(--ink);
 }
-.stage-composer textarea {
+.stage-composer__input {
   flex: 1;
+  display: grid;
+  min-inline-size: 0;
+}
+
+.stage-composer__input::after,
+.stage-composer textarea {
+  grid-area: 1 / 1;
   min-inline-size: 0;
   min-block-size: var(--target);
+  max-block-size: min(12rem, 35cqh);
   padding: var(--space-2);
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  resize: none;
+  font: inherit;
   font-size: 1rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.call-controls, .call-actions, .mic-group {
+/* Mirror the draft to size the shared grid row, including a trailing newline. */
+.stage-composer__input::after {
+  content: attr(data-draft) " ";
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.stage-composer textarea {
+  inline-size: 100%;
+  block-size: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-y: auto;
+  resize: none;
+}
+
+.stage-controls, .call-controls, .call-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1);
 }
+.stage-controls {
+  justify-content: center;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: var(--space-2);
+}
 .call-controls {
+  justify-content: center;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
   padding: var(--space-1);
   border: 1px solid var(--overlay-border);
-  border-radius: .75rem;
+  border-radius: var(--stage-radius);
   background: var(--overlay);
   color: var(--video-ink);
 }
@@ -374,15 +459,25 @@
   border-color: transparent;
   background: transparent;
   color: var(--video-ink);
+  transition: background-color var(--motion-quick);
 }
 .call-controls .icon-button:hover:not(:disabled),
-.call-settings[open] > summary { background: #ffffff1f; }
-.call-controls .icon-button:is([aria-pressed='true'], [aria-expanded='true']) { background: #ffffff2a; }
+.call-settings[open] > summary { background: var(--overlay-hover); }
+.call-controls .icon-button:is([aria-pressed='true'], [aria-expanded='true']) { background: var(--overlay-selected); }
 .call-controls .mic-control[aria-pressed='false'] { background: #ffffff14; }
 .call-controls .mic-control[aria-pressed='true'] { background: #d5e9d7; color: #1b3526; }
 .call-controls .mic-control[data-detecting='true'] { outline: 2px solid var(--stage-focus); outline-offset: -2px; }
-.call-controls .end-control { color: #ffc2b8; }
-.mic-state { margin-inline: var(--space-1) var(--space-2); color: var(--video-muted); font-size: .75rem; white-space: nowrap; }
+.call-controls .end-control { color: var(--stage-error); }
+.dock-label { font-size: .8rem; white-space: nowrap; }
+.stage-controls .start-control {
+  align-self: stretch;
+  border-color: var(--stage-primary);
+  background: var(--stage-primary);
+  color: var(--stage-on-primary);
+  padding-inline: var(--space-4);
+}
+.stage-controls .start-control:hover:not(:disabled) { background: var(--stage-primary-hover); }
+.stage-controls .start-control:disabled { opacity: .55; }
 
 .avatar-stage :where(button, summary, textarea, [tabindex]):focus-visible { outline-color: var(--stage-focus); }
 .stage-composer :where(button, textarea):focus-visible,
@@ -406,6 +501,11 @@
 }
 .training-workspace .icon-button[data-tooltip]:is(:hover, :focus-visible):not(:disabled)::after { display: block; }
 .call-settings[open] > summary[data-tooltip]::after { display: none; }
+
+@media (min-width: 40.01rem) {
+  .call-controls .icon-button:has(.dock-label)[data-tooltip]::after { display: none; }
+}
+
 
 .call-settings { position: relative; }
 .call-settings > summary { list-style: none; cursor: pointer; }
@@ -442,7 +542,7 @@
 
 .conversation-drawer {
   --drawer-offscreen: 100% 0;
-  --drawer-transition: 240ms cubic-bezier(.25, .7, .25, 1);
+  --drawer-transition: var(--motion-panel);
   position: fixed;
   inset: 0 0 0 auto;
   margin: 0;
@@ -493,6 +593,9 @@
   border-block-end: 1px solid var(--rule);
 }
 .drawer-content > * + * { margin-block-start: var(--space-4); }
+.drawer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.destructive-button { color: var(--error); border-color: currentColor; }
+.drawer-back { padding-inline: var(--space-1); }
 .drawer-empty, .drawer-meta { color: var(--secondary); font-size: var(--text-small); }
 
 .training-workspace .message-row { justify-content: start; padding: var(--space-3) 0; }
@@ -615,6 +718,7 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-drawer,
   .conversation-drawer::backdrop,
+  .call-controls .icon-button,
   .drawer-disclosure__toggle,
   .drawer-disclosure__toggle svg,
   .drawer-disclosure__panel { transition: none; }
@@ -629,16 +733,17 @@
   }
   .mode-switch { justify-self: center; }
   .training-workspace .session-header h1 { font-size: .85rem; }
-  .session-brand svg, .transcript-control span, .mic-state, .start-control span { display: none; }
+  .session-brand svg, .transcript-control span { display: none; }
   .training-workspace .transcript-control { min-inline-size: var(--target); padding-inline: var(--space-2); }
   .mode-option { padding-inline: var(--space-2); }
-  .start-control { min-inline-size: var(--target); padding-inline: var(--space-2); }
-  .training-workspace .portrait {
-    inline-size: min(100%, 80cqh);
-    block-size: auto;
-    place-self: center;
-  }
-  .stage-bottom { inset-block-end: max(var(--space-2), env(safe-area-inset-bottom)); }
+  .training-workspace { --stage-bottom-edge: max(var(--space-2), env(safe-area-inset-bottom)); }
+  .stage-controls { row-gap: var(--space-1); }
+  .call-controls { gap: 2px; flex-wrap: nowrap; }
+  .call-actions { padding-inline-start: 0; border-inline-start: 0; }
+  .call-controls .mic-control { padding-inline: 6px; }
+  .call-controls:has(.call-actions:not(:empty)) .typing-control .dock-label { display: none; }
+  .stage-composer__input::after, .stage-composer textarea { max-block-size: min(9rem, 24cqh); }
+  .stage-bottom[data-keyboard-open='true'] .caption-copy--readable { max-block-size: 2.7em; }
   .practice-progress__count { flex-direction: column; }
   .practice-actions { flex-wrap: nowrap; }
   .practice-actions .button { padding-inline: var(--space-2); }
@@ -660,6 +765,15 @@
   }
 }
 
+@media (max-width: 56rem) and (orientation: portrait) {
+  .avatar-stage[data-mode='rive'] .portrait, .avatar-stage[data-mode='connecting'] .portrait {
+    inline-size: min(148cqw, 80cqh);
+    max-inline-size: none;
+    block-size: auto;
+    place-self: end center;
+  }
+}
+
 @media (max-width: 40rem) and (orientation: portrait) {
   .avatar-stage[data-mode='video'] { background: var(--simli-portrait-backdrop, #525254); }
   .avatar-stage[data-mode='video'] .portrait { block-size: min(100%, 150cqw); }
@@ -672,14 +786,19 @@
 
 @media (max-width: 22rem) {
   .mode-option { font-size: .75rem; padding-inline: var(--space-1); }
-  .session-brand h1 { letter-spacing: -.04em; }
+  .typing-control .dock-label, .mic-control .dock-label { display: none; }
 }
 
 @media (max-height: 34rem) {
-  .training-workspace { --stage-gap: var(--space-1); }
-  .stage-top { inset: var(--space-2) var(--space-2) auto; }
-  .stage-bottom { gap: var(--space-1); inset-block-end: var(--space-1); }
+  .training-workspace {
+    --stage-gap: var(--space-1);
+    --stage-edge: var(--space-2);
+    --stage-bottom-edge: var(--space-1);
+  }
+  .stage-bottom { gap: var(--space-1); }
   .participant, .speech-caption { padding-block: var(--space-1); }
+  .stage-composer__input::after, .stage-composer textarea { max-block-size: min(6rem, 22cqh); }
+  .stage-bottom[data-keyboard-open='true'] .caption-copy--readable { max-block-size: 2.7em; }
   .settings-menu { max-block-size: min(50cqh, 16rem); overflow: auto; }
 }
 

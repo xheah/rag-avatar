@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, List, ScrollText } from 'lucide-react';
-import officeBackdrop from './assets/sales-office.webp?inline';
+import officeBackdrop from './assets/sales-office.webp';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { CallStage } from './components/CallStage';
 import { ConversationDrawer } from './components/ConversationDrawer';
@@ -136,6 +136,7 @@ function App() {
   const [drawer, setDrawer] = useState(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [line, setLine] = useState(null);
+  const [announcement, setAnnouncement] = useState('');
   const [captions, setCaptions] = useState(() => localStorage.getItem(CAPTIONS_KEY) !== 'off');
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
   const [videoStage, setVideoStage] = useState(null);
@@ -157,6 +158,7 @@ function App() {
   const captionHandoff = useRef(null);
   const composerInput = useRef(null);
   const followChat = useRef(false);
+  const openAtLatestReply = useRef(false);
   const askRef = useRef(false);
   const spokenRef = useRef(spokenReplies);
 
@@ -169,7 +171,7 @@ function App() {
   ]).values()];
   const assessments = reviewed.filter(message => message.roundId === quiz?.round_id);
   const assessed = assessments.at(-1);
-  const idleStatus = quiz?.phase === 'complete' || quiz?.phase === 'ended' ? quiz.phase
+  const idleStatus = !asking && (quiz?.phase === 'complete' || quiz?.phase === 'ended') ? quiz.phase
     : quiz?.feedback && !asking ? 'feedback' : 'idle';
   const status = replyState !== 'idle' ? replyState : mode === 'connecting' ? 'video'
     : speechActive ? 'detected'
@@ -180,16 +182,17 @@ function App() {
     if (status === 'idle' && quiz.phase === 'question') statusLabel = 'Your turn';
   }
 
-  const restorePractice = useCallback(async signal => {
+  const restorePractice = useCallback(async ({ signal, historyOnly = false } = {}) => {
     const version = restoreVersion.current;
     try {
       const response = await fetch(`/api/practice/${sessionId}`, { signal });
       if (!response.ok) return;
       const saved = await response.json();
       if (signal?.aborted || version !== restoreVersion.current || activeReply.current || clearPending.current) return;
+      setStoredAttempts(saved.attempts.map(restoredMessage));
+      if (historyOnly) return;
       practiceState.current = saved.quiz?.state_key ?? null;
       setQuiz(saved.quiz);
-      setStoredAttempts(saved.attempts.map(restoredMessage));
       const restoredLine = saved.quiz?.phase === 'question' ? saved.quiz.scenario
         : saved.attempts.find(attempt => attempt.id === saved.quiz?.attempt_id)?.coaching;
       if (restoredLine) setLine({ speaker: 'Nathan', text: restoredLine });
@@ -201,7 +204,7 @@ function App() {
   useEffect(() => {
     if (!previousSession) return;
     const controller = new AbortController();
-    void restorePractice(controller.signal);
+    void restorePractice({ signal: controller.signal, historyOnly: true });
     return () => controller.abort();
   }, [previousSession, restorePractice]);
 
@@ -248,7 +251,8 @@ function App() {
     activeReply.current = null;
     setReplyState('idle');
     if (turn.streamFinished && !turn.canceled && turn.text && (!turn.mediaDuration || !turn.captionWords.length)) {
-      const fallback = { speaker: 'Nathan', text: turn.text };
+      const fallback = { speaker: 'Nathan', text: turn.text, textOnly: !turn.mediaDuration };
+      if (fallback.textOnly) setAnnouncement(turn.text);
       // Leave a brief reading window for a submitted response when Nathan has no timed captions.
       const delay = turn.input === 'control' ? 0 : 700 - (performance.now() - turn.startedAt);
       if (delay > 0) captionHandoff.current = setTimeout(() => setLine(fallback), delay);
@@ -397,6 +401,7 @@ function App() {
       };
     }
     clearTimeout(captionHandoff.current);
+    setAnnouncement('');
     setLine(turn.input === 'control' ? null : { speaker: 'You', text });
     setChatFeedback(null);
     setReplyState('preparing');
@@ -420,6 +425,7 @@ function App() {
         body: JSON.stringify({
           message: text, session_id: sessionId, turn_id: clientId, action, speak,
           expected_practice: expectedPractice,
+          ignore_saved_practice: action === 'auto' && !expectedPractice,
         }),
         signal: turn.controller.signal,
       });
@@ -575,7 +581,7 @@ function App() {
         code: error.tutorCode,
         message: turn.controller.signal.aborted
           ? 'The tutor took too long to reply. Please try again.'
-          : error.message,
+          : error instanceof TypeError ? 'Couldn’t connect to Nathan. You can retry the same reply.' : error.message,
         retry: error.tutorCode === 'practice_conflict' ? null : { text, action, id, clientId, expectedPractice, input: options.input },
       });
       if (!error.tutorCode) reportEvent('transport_failure', 'browser', { fallback: 'text' });
@@ -800,7 +806,13 @@ function App() {
 
   useEffect(() => {
     const log = chatLog.current;
-    if (log && followChat.current) log.scrollTop = log.scrollHeight;
+    if (!log || drawer !== 'transcript') return;
+    if (openAtLatestReply.current) {
+      openAtLatestReply.current = false;
+      const replies = log.querySelectorAll('article[aria-label="Tutor"]');
+      const reply = replies[replies.length - 1];
+      if (reply) log.scrollTop += reply.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    } else if (followChat.current) log.scrollTop = log.scrollHeight;
   }, [messages, drawer]);
 
   useEffect(() => {
@@ -855,6 +867,8 @@ function App() {
       if (!response.ok) throw new Error('Clear failed');
       setMessages([]);
       setStoredAttempts([]);
+      setInputValue('');
+      setAnnouncement('');
       localStorage.removeItem(SESSION_KEY);
       practiceState.current = null;
       setQuiz(null);
@@ -887,7 +901,13 @@ function App() {
     setDrawer(null);
     void sendReply(text, { action, input: 'control' });
   };
+  const openTranscript = (latest = false) => {
+    openAtLatestReply.current = latest;
+    followChat.current = false;
+    setDrawer('transcript');
+  };
   const selectMode = next => {
+    if (activeReply.current || clearPending.current) return;
     askRef.current = next;
     setAsking(next);
     clearTimeout(captionHandoff.current);
@@ -928,15 +948,15 @@ function App() {
     <div className="session training-workspace">
       <header className="session-header">
         <div className="session-brand">
-          <AudioLines size={19} aria-hidden="true" />
+          <AudioLines size={17} aria-hidden="true" />
           <h1>Sales Tutor</h1>
         </div>
         <div className="mode-switch" role="group" aria-label="Training mode">
-          <button className="mode-option" type="button" aria-pressed={!asking} onClick={() => selectMode(false)}>Practice</button>
-          <button className="mode-option" type="button" aria-pressed={asking} onClick={() => selectMode(true)}>Ask Nathan</button>
+          <button className="mode-option" type="button" aria-pressed={!asking} disabled={isBusy} onClick={() => selectMode(false)}>Practice</button>
+          <button className="mode-option" type="button" aria-pressed={asking} disabled={isBusy} onClick={() => selectMode(true)}>Ask Nathan</button>
         </div>
         <button className="button transcript-control" type="button" aria-label="Open transcript"
-          aria-haspopup="dialog" title="Open transcript" onClick={() => { followChat.current = false; setDrawer('transcript'); }}>
+          aria-haspopup="dialog" title="Open transcript" onClick={() => openTranscript()}>
           <List size={18} aria-hidden="true" /><span>Transcript</span>
         </button>
       </header>
@@ -948,13 +968,14 @@ function App() {
           speechActive={speechActive} voiceError={voiceError} onMic={() => void toggleVoiceMode()}
           spokenReplies={spokenReplies} onSound={toggleSpokenReplies} captions={captions} onCaptions={toggleCaptions}
           readCaption={readCaption} onSpokenCaption={clearUserCaption} transcript={transcript} line={line} onAvatar={() => void toggleAvatar()}
-          videoNotice={mode === 'connecting' ? notice || 'Requesting a Simli session…' : notice}
+          videoNotice={mode === 'connecting' ? notice || 'Connecting the video avatar…' : notice}
           needsPlay={needsPlay} onPlay={() => void playVideo()} busy={isBusy} replyState={replyState}
-          onStop={() => cancelReply()} practicing={practicing} asking={asking}
+          onStop={() => cancelReply()} practicing={practicing && !asking} asking={asking}
           onStart={() => runPracticeAction('start', 'Start quiz')} onEnd={() => runPracticeAction('end', 'End practice')}
           keyboardOpen={keyboardOpen} keyboardControl={keyboardControl} onKeyboard={setKeyboardOpen}
           composer={{ composerInput, inputValue, onInput: setInputValue, onSubmit: submitText }}
-          themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={handleClear}
+          themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={() => setDrawer('clear')}
+          onTranscript={() => openTranscript(true)} announcement={announcement}
           feedback={chatFeedback} onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
           practiceActions={reviewingAttempt && (
             <div className="practice-actions" role="group" aria-label="After your attempt">
@@ -991,7 +1012,8 @@ function App() {
             const { scrollTop, scrollHeight, clientHeight } = currentTarget;
             followChat.current = scrollHeight - scrollTop - clientHeight < 64;
           }} quiz={quiz} busy={isBusy} onSkip={() => runPracticeAction('next', 'Skip scenario')}
-          assessed={assessed} assessments={assessments} reviewed={reviewed} onHistory={() => setDrawer('history')} />
+          assessed={assessed} assessments={assessments} reviewed={reviewed} onHistory={() => setDrawer('history')}
+          onTranscript={() => openTranscript()} onConfirmClear={handleClear} />
       </main>
     </div>
   );

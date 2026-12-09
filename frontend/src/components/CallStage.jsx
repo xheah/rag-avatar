@@ -8,7 +8,7 @@ export function IconButton({ label, tooltip = label, children, className = '', .
     data-tooltip={tooltip} {...props}>{children}</button>;
 }
 
-function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line }) {
+function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line, onTranscript }) {
   const [spoken, setSpoken] = useState('');
   useEffect(() => {
     if (!active) return;
@@ -29,12 +29,18 @@ function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line
   const speaker = transcript ? 'You' : spoken ? 'Nathan' : line?.speaker;
   const text = transcript || spoken || line?.text;
   if (!text) return null;
+  const readable = !spoken && !transcript && line?.speaker === 'Nathan';
+  const longReply = readable && text.length > 180;
   return (
-    <div className="speech-caption" data-speaker={speaker}>
-      <span className="caption-speaker">{speaker}</span>
+    <div className="speech-caption" data-speaker={speaker} data-readable={readable}>
+      <div className="caption-heading">
+        <span className="caption-speaker">{speaker}</span>
+        {longReply && <button className="caption-transcript" type="button" aria-haspopup="dialog"
+          onClick={onTranscript}>Read in transcript</button>}
+      </div>
       <p aria-label={transcript ? 'Live transcript' : speaker === 'You' ? 'Your speech captions' : 'Nathan’s speech captions'}
-        className={line?.speaker === 'Nathan' && !spoken && !transcript ? 'caption-copy caption-copy--readable' : 'caption-copy'}
-        tabIndex={line?.speaker === 'Nathan' && !spoken && !transcript && text.length > 100 ? 0 : undefined}>{text}</p>
+        className={readable ? 'caption-copy caption-copy--readable' : 'caption-copy'}
+        tabIndex={readable && text.length > 100 ? 0 : undefined}>{text}</p>
     </div>
   );
 }
@@ -44,12 +50,14 @@ function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, askin
   return (
     <form id="stage-composer" className="stage-composer" onSubmit={onSubmit}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
-      <textarea rows={1} maxLength={4000} ref={composerInput} aria-label="Your response"
-        placeholder={asking ? 'Ask Nathan a question…' : 'Type a response…'} value={inputValue}
-        onChange={event => onInput(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) onSubmit(event);
-        }} />
+      <div className="stage-composer__input" data-draft={inputValue}>
+        <textarea rows={1} maxLength={4000} ref={composerInput} aria-label="Your response"
+          placeholder={asking ? 'Ask Nathan a question…' : 'Type a response…'} value={inputValue}
+          onChange={event => onInput(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) onSubmit(event);
+          }} />
+      </div>
       <button type="submit" aria-label="Send response" title="Send response" className="button icon-button button--primary"
         disabled={!inputValue.trim() || busy}><Send size={16} aria-hidden="true" /></button>
       <IconButton label="Close keyboard input" onClick={onClose}><X size={18} aria-hidden="true" /></IconButton>
@@ -62,6 +70,7 @@ export function CallStage({
   spokenReplies, onSound, captions, onCaptions, readCaption, onSpokenCaption, transcript, line, onAvatar, videoNotice,
   needsPlay, onPlay, busy, replyState, onStop, practicing, asking, onStart, onEnd,
   keyboardOpen, keyboardControl, onKeyboard, composer, context, practiceActions, themeLabel, onTheme, onClear, feedback, onRetry,
+  onTranscript, announcement,
 }) {
   const settings = useRef(null);
   useEffect(() => {
@@ -84,12 +93,15 @@ export function CallStage({
   const SoundIcon = spokenReplies ? Volume2 : VolumeX;
   const ThemeIcon = themeLabel === 'Dark mode' ? Moon : Sun;
   const micLabel = !micAvailable ? 'Microphone unavailable' : voiceActive ? 'Turn mic off' : 'Turn mic on';
-  const micState = !micAvailable ? 'Mic unavailable' : speechActive ? 'Voice detected' : micReady ? 'Mic on' : voiceActive ? 'Connecting' : 'Mic off';
+  const micState = !micAvailable ? 'Mic unavailable' : micReady ? 'Mic on' : voiceActive ? 'Connecting' : 'Mic off';
+  const showStart = !practicing && !asking && replyState === 'idle';
+  const showFallback = line?.speaker === 'Nathan' && line.textOnly;
 
   return (
     <section className="avatar-stage" aria-label="Conversation with Nathan" data-mode={mode}
       style={mode === 'video' ? videoStage : undefined}>
       {avatar}
+      <span className="visually-hidden" aria-live="polite" aria-atomic="true">{announcement}</span>
       <div className="stage-top">
         <div className="participant">
           <strong>Nathan</strong>
@@ -109,73 +121,75 @@ export function CallStage({
           {needsPlay && <button type="button" className="button" onClick={onPlay}>Play video</button>}
         </div>
 
-        {captions && <SpeechCaptions key={replyState === 'speaking' ? 'playing' : 'quiet'}
-          active={replyState === 'speaking'} readCaption={readCaption} onSpokenCaption={onSpokenCaption} transcript={transcript} line={line} />}
+        {(captions || showFallback) && <SpeechCaptions key={replyState === 'speaking' ? 'playing' : 'quiet'}
+          active={captions && replyState === 'speaking'} readCaption={readCaption} onSpokenCaption={onSpokenCaption}
+          transcript={captions ? transcript : ''} line={line} onTranscript={onTranscript} />}
         {keyboardOpen && <Composer {...composer} asking={asking} busy={busy} onClose={closeKeyboard} />}
 
         {practiceActions}
-        <div className="call-controls" role="group" aria-label="Conversation controls">
-          <div className="mic-group">
+        <div className="stage-controls">
+          <div className="call-controls" role="group" aria-label="Conversation controls">
             <IconButton label={micLabel} className="mic-control" aria-pressed={voiceActive} disabled={!micAvailable}
               data-detecting={speechActive} onClick={onMic}>
               <MicIcon size={19} aria-hidden="true" />
+              <span className="dock-label" aria-hidden="true">{micState}</span>
             </IconButton>
-            <span className="mic-state" aria-hidden="true">{micState}</span>
-          </div>
-          <IconButton label="Spoken replies" aria-pressed={spokenReplies}
-            tooltip={spokenReplies ? 'Mute Nathan' : 'Unmute Nathan'} onClick={onSound}>
-            <SoundIcon size={19} aria-hidden="true" />
-          </IconButton>
-          <IconButton label="Captions" aria-pressed={captions} onClick={onCaptions}>
-            <Captions size={19} aria-hidden="true" />
-          </IconButton>
-          <IconButton ref={keyboardControl} label="Type a response"
-            aria-expanded={keyboardOpen} aria-controls={keyboardOpen ? 'stage-composer' : undefined}
-            onClick={() => onKeyboard(!keyboardOpen)}>
-            <Keyboard size={19} aria-hidden="true" />
-          </IconButton>
-          <details ref={settings} className="call-settings" onKeyDown={event => {
-            if (event.key === 'Escape' && settings.current.open) {
-              event.stopPropagation();
-              closeSettings();
-            }
-          }}>
-            <summary className="button icon-button" aria-label="Call settings" data-tooltip="Call settings">
-              <Settings2 size={19} aria-hidden="true" />
-            </summary>
-            <div className="settings-menu">
-              <p className="settings-title">Avatar</p>
-              <button className="settings-option" type="button" aria-pressed={mode === 'rive'}
-                disabled={busy || mode === 'rive'} onClick={() => { closeSettings(); onAvatar(); }}>
-                Animated {mode === 'rive' && <Check size={16} aria-hidden="true" />}
-              </button>
-              <button className="settings-option" type="button" aria-pressed={mode === 'video'}
-                disabled={busy || mode === 'video'} onClick={() => { closeSettings(); onAvatar(); }}>
-                {mode === 'connecting' ? 'Cancel video' : 'Photorealistic'}
-                {mode === 'video' && <Check size={16} aria-hidden="true" />}
-              </button>
-              <hr />
-              <button className="settings-option" type="button" onClick={() => { closeSettings(); onTheme(); }}>
-                {themeLabel}<ThemeIcon size={16} aria-hidden="true" />
-              </button>
-              <button className="settings-option" type="button" onClick={() => { closeSettings(); onClear(); }}>
-                Clear chat
-              </button>
+            <IconButton label="Spoken replies" aria-pressed={spokenReplies}
+              tooltip={spokenReplies ? 'Mute Nathan' : 'Unmute Nathan'} onClick={onSound}>
+              <SoundIcon size={19} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Captions" aria-pressed={captions} onClick={onCaptions}>
+              <Captions size={19} aria-hidden="true" />
+            </IconButton>
+            <IconButton ref={keyboardControl} label="Type a response" className="typing-control"
+              aria-expanded={keyboardOpen} aria-controls={keyboardOpen ? 'stage-composer' : undefined}
+              onClick={() => onKeyboard(!keyboardOpen)}>
+              <Keyboard size={19} aria-hidden="true" />
+              <span className="dock-label" aria-hidden="true">Type</span>
+            </IconButton>
+            <details ref={settings} className="call-settings" onKeyDown={event => {
+              if (event.key === 'Escape' && settings.current.open) {
+                event.stopPropagation();
+                closeSettings();
+              }
+            }}>
+              <summary className="button icon-button" aria-label="Call settings" data-tooltip="Call settings">
+                <Settings2 size={19} aria-hidden="true" />
+              </summary>
+              <div className="settings-menu">
+                <p className="settings-title">Avatar</p>
+                <button className="settings-option" type="button" aria-pressed={mode === 'rive'}
+                  disabled={busy || mode === 'rive'} onClick={() => { closeSettings(); onAvatar(); }}>
+                  Animated {mode === 'rive' && <Check size={16} aria-hidden="true" />}
+                </button>
+                <button className="settings-option" type="button" aria-pressed={mode === 'video'}
+                  disabled={busy || mode === 'video'} onClick={() => { closeSettings(); onAvatar(); }}>
+                  {mode === 'connecting' ? 'Cancel video' : 'Photorealistic'}
+                  {mode === 'video' && <Check size={16} aria-hidden="true" />}
+                </button>
+                <hr />
+                <button className="settings-option" type="button" onClick={() => { closeSettings(); onTheme(); }}>
+                  {themeLabel}<ThemeIcon size={16} aria-hidden="true" />
+                </button>
+                <button className="settings-option" type="button" onClick={() => { closeSettings(); onClear(); }}>
+                  Clear chat
+                </button>
+              </div>
+            </details>
+            <div className="call-actions">
+              {replyState !== 'idle' ? (
+                <IconButton label={replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'} onClick={onStop}>
+                  <Square size={16} aria-hidden="true" />
+                </IconButton>
+              ) : practicing ? <IconButton label="End practice" className="end-control" disabled={busy} onClick={onEnd}>
+                  <PhoneOff size={19} aria-hidden="true" />
+                </IconButton>
+                : null}
             </div>
-          </details>
-          <div className="call-actions">
-            {replyState !== 'idle' ? (
-              <IconButton label={replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'} onClick={onStop}>
-                <Square size={16} aria-hidden="true" />
-              </IconButton>
-            ) : practicing ? <IconButton label="End practice" className="end-control" disabled={busy} onClick={onEnd}>
-                <PhoneOff size={19} aria-hidden="true" />
-              </IconButton>
-              : !asking && <button className="button button--primary start-control" type="button"
-                aria-label="Start practice" title="Start practice" disabled={busy} onClick={onStart}>
-                <Play size={16} aria-hidden="true" /><span>Start practice</span>
-              </button>}
           </div>
+          {showStart && <button className="button start-control" type="button" disabled={busy} onClick={onStart}>
+            <Play size={16} aria-hidden="true" />Start practice
+          </button>}
         </div>
       </div>
     </section>

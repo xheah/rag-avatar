@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, X } from 'lucide-react';
 import { IconButton } from './CallStage';
 import { TutorMessage } from './TutorMessage';
 
 const titles = {
   transcript: 'Transcript',
+  clear: 'Clear chat history',
   history: 'Practice history',
   scenario: 'Current scenario',
   feedback: 'Assessment feedback',
@@ -120,10 +121,11 @@ function AttemptDisclosure({ message }) {
 }
 
 export function ConversationDrawer({
-  view: requestedView, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments, reviewed, onHistory,
+  view: requestedView, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments, reviewed, onHistory, onTranscript, onConfirmClear,
 }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
+  const cancelButton = useRef(null);
   const [view, setView] = useState(requestedView);
   if (requestedView && requestedView !== view) setView(requestedView);
 
@@ -141,7 +143,7 @@ export function ConversationDrawer({
   }, [visible]);
 
   useEffect(() => {
-    if (requestedView) closeButton.current?.focus();
+    if (requestedView) (requestedView === 'clear' ? cancelButton : closeButton).current?.focus();
   }, [requestedView]);
 
   useEffect(() => {
@@ -158,7 +160,8 @@ export function ConversationDrawer({
   if (!view) return null;
 
   return (
-    <dialog className="conversation-drawer" data-view={view} data-closing={closing || undefined} ref={dialog} aria-labelledby="drawer-title"
+    <dialog className="conversation-drawer" data-view={view} data-closing={closing || undefined} ref={dialog} role={view === 'clear' ? 'alertdialog' : undefined} aria-labelledby="drawer-title"
+      aria-describedby={view === 'clear' ? 'clear-chat-summary' : undefined}
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="drawer-frame" inert={closing}>
@@ -180,6 +183,13 @@ export function ConversationDrawer({
           </>
         ) : (
           <div className="drawer-content">
+            {view === 'clear' && <>
+              <p id="clear-chat-summary">This deletes this session’s transcript and saved practice attempts. You’ll return to the ready screen.</p>
+              <div className="drawer-actions">
+                <button type="button" className="button" ref={cancelButton} onClick={onClose}>Cancel</button>
+                <button type="button" className="button destructive-button" disabled={busy} onClick={onConfirmClear}>Delete history</button>
+              </div>
+            </>}
             {view === 'scenario' && quiz?.scenario && (
               <>
                 <p className="drawer-meta">Scenario {quiz.number} of {quiz.total}</p>
@@ -191,9 +201,14 @@ export function ConversationDrawer({
               <p className="drawer-meta">Scenario {assessed.assessmentNumber} · Attempt {assessed.attemptNumber}</p>
               <AssessmentDetails message={assessed} previousAttempts={assessments.slice(0, -1).reverse()} />
             </>}
-            {view === 'history' && <ol className="summary-results">{reviewed.slice().reverse().map(message => (
-              <li key={message.key}><AttemptDisclosure message={message} /></li>
-            ))}</ol>}
+            {view === 'history' && <>
+              <button type="button" className="button button--quiet drawer-back" onClick={onTranscript}>
+                <ArrowLeft size={16} aria-hidden="true" />Back to transcript
+              </button>
+              <ol className="summary-results">{reviewed.slice().reverse().map(message => (
+                <li key={message.key}><AttemptDisclosure message={message} /></li>
+              ))}</ol>
+            </>}
             {view === 'summary' && (
               <>
                 <p className="drawer-meta">{quiz?.phase === 'complete' ? 'Practice complete' : 'Practice ended'}</p>

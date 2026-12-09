@@ -3,11 +3,11 @@ import { ChevronDown } from 'lucide-react';
 
 const Markdown = lazy(() => import('react-markdown'));
 
-export function Thinking({ explanation }) {
+function ReplyDetails({ explanation }) {
   if (!explanation?.summary) return null;
   return (
     <details className="thinking">
-      <summary><ChevronDown size={16} aria-hidden="true" />Thinking</summary>
+      <summary><ChevronDown size={16} aria-hidden="true" />{explanation.sources?.length ? 'Playbook sources' : 'Reply details'}</summary>
       <div className="thinking-content">
         <p>{explanation.summary}</p>
         {!!explanation.criteria?.length && (
@@ -45,12 +45,12 @@ export function TutorMessage({ message }) {
         {isUser
           ? <p className="message-copy message-copy--plain">{message.content}</p>
           : <>
-              <Thinking explanation={message.explanation} />
               <div className="message-copy">
                 <Suspense fallback={<p>{message.content}</p>}>
                   <Markdown disallowedElements={['img']}>{message.content}</Markdown>
                 </Suspense>
               </div>
+              <ReplyDetails explanation={message.explanation} />
             </>}
       </div>
     </article>

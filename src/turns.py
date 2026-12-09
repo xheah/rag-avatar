@@ -44,6 +44,7 @@ async def turn_events(
     turn_id: str | None = None,
     video_audio: bool = False,
     expected_practice: str | None = None,
+    ignore_saved_practice: bool = False,
 ):
     global active_turns
     trace = uuid4().hex
@@ -106,7 +107,8 @@ async def turn_events(
                 attempt = None
                 pending_coaching = []
                 history = app_state.get_history(session_id)
-                resolved_action = choose_action(action, query, previous_progress)
+                routing_progress = None if ignore_saved_practice and not expected_practice else previous_progress
+                resolved_action = choose_action(action, query, routing_progress)
                 if expected_practice and resolved_action not in {"ask", "start"} and (
                     expected_practice != practice_state_key(previous_progress)
                 ):

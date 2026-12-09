@@ -290,7 +290,7 @@ describe('Video avatar', () => {
     const App = await importApp();
     render(<App />);
     await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
-    expect(screen.getByText(/Set SIMLI_API_KEY/)).toBeVisible();
+    expect(screen.getByText(/Video isn’t configured/)).toBeVisible();
     expect(screen.getByTestId('photo-avatar')).toBeVisible();
   });
 
@@ -303,7 +303,7 @@ describe('Video avatar', () => {
     try {
       render(<App />);
       await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
-      expect(screen.getByText('Waiting for Simli video…')).toBeVisible();
+      expect(screen.getByText('Connecting video…')).toBeVisible();
       await act(async () => vi.advanceTimersByTimeAsync(17000));
       openCallSettings();
       expect(screen.getByRole('button', { name: 'Cancel video' })).toBeVisible();
@@ -593,7 +593,7 @@ describe('App — SSE event handling', () => {
     const tutorBody = screen.getByRole('article', { name: 'Tutor' });
     expect(userBody.querySelector('.message-copy')).toHaveTextContent('I would ask about the budget.');
     expect(tutorBody.querySelector('.message-copy')).toHaveTextContent(feedback);
-    const summary = screen.getByText('Thinking');
+    const summary = screen.getByText('Reply details');
     const details = summary.closest('details');
     expect(details).not.toHaveAttribute('open');
     await act(async () => { fireEvent.click(summary); });
@@ -862,7 +862,7 @@ describe('App — SSE event handling', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('App — session clear', () => {
-  it('calls POST /api/clear when the Clear button is clicked', async () => {
+  it('clears history only after affirmative confirmation', async () => {
     const fetchSpy = setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
@@ -871,8 +871,14 @@ describe('App — session clear', () => {
     const clearBtn = screen.getByRole('button', { name: 'Clear chat' });
     await act(async () => { fireEvent.click(clearBtn); });
 
-    const clearCalls = fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/clear'));
-    expect(clearCalls.length).toBe(1);
+    expect(screen.getByRole('alertdialog', { name: 'Clear chat history' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Cancel', exact: true })).toHaveFocus();
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/clear')).toHaveLength(0);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true })); });
+    openCallSettings();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Clear chat' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete history' })); });
+    expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/clear')).toHaveLength(1);
   });
 
   it('empties the log and shows the clear confirmation outside it', async () => {
@@ -889,6 +895,7 @@ describe('App — session clear', () => {
     const clearBtn = screen.getByRole('button', { name: 'Clear chat' });
     await act(async () => { fireEvent.click(clearBtn); });
 
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete history' })); });
     expect(screen.getByText(/Chat history cleared/i)).toBeInTheDocument();
     expect(openTranscript().querySelectorAll('article')).toHaveLength(0);
   });

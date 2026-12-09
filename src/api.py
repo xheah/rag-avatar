@@ -83,6 +83,7 @@ class ChatRequest(BaseModel):
     speak: bool = True
     speech_format: Literal["default", "video"] = "default"
     expected_practice: Annotated[str, Field(max_length=140)] | None = None
+    ignore_saved_practice: bool = False
 
 
 class ClearRequest(BaseModel):
@@ -237,6 +238,7 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
         async with aclosing(turn_events(
             req.message.strip(), key, action=req.action, audio=req.speak,
             turn_id=req.turn_id, video_audio=req.speech_format == "video", expected_practice=req.expected_practice,
+            ignore_saved_practice=req.ignore_saved_practice,
         )) as events:
             async for event in events:
                 yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
@@ -253,6 +255,7 @@ async def chat_endpoint(request: Request, req: ChatRequest):
     result = {"response": "", "thoughts": "", "explanation": None, "quiz": None}
     async with aclosing(turn_events(
         req.message.strip(), key, action=req.action, turn_id=req.turn_id, expected_practice=req.expected_practice,
+        ignore_saved_practice=req.ignore_saved_practice,
     )) as events:
         async for event in events:
             match event["type"]:
