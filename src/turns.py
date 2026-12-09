@@ -3,14 +3,15 @@
 import asyncio
 from contextlib import aclosing
 import logging
-from time import perf_counter
+from time import perf_counter, time
 from uuid import uuid4
 
 from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 
-from src.llm.tutor import InvalidAssessment
+from src import practice_store
+from src.telemetry import emit as telemetry
 from src.speech import SpeechBatch, speak
-from src.tutor import TurnAction, tutor_events
+from src.tutor import TurnAction, choose_action, practice_state_key, tutor_events
 from src.utils.state import app_state
 
 logger = logging.getLogger("uvicorn.error").getChild("sales_tutor")
@@ -27,8 +28,6 @@ def turn_error(error: Exception) -> str:
         return "The tutor is busy. Try again in a moment."
     if isinstance(error, (APITimeoutError, TimeoutError)):
         return "The tutor took too long. Try sending your reply again."
-    if isinstance(error, InvalidAssessment):
-        return "I couldn’t score that answer reliably. Try again and I’ll use the same scenario."
     if isinstance(error, TurnConflict):
         return "That reply no longer matches this turn. Send it as a new reply."
     if isinstance(error, (APIConnectionError, APIStatusError)):
@@ -44,6 +43,7 @@ async def turn_events(
     audio: bool = False,
     turn_id: str | None = None,
     video_audio: bool = False,
+    expected_practice: str | None = None,
 ):
     global active_turns
     trace = uuid4().hex
@@ -54,9 +54,11 @@ async def turn_events(
 
     active_turns += 1
     started = perf_counter()
-    canceled = app_state.start_turn(session_id)
+    canceled = app_state.start_turn(session_id, turn_id)
     output: asyncio.Queue = asyncio.Queue(maxsize=96)
-    metrics: dict = {}
+    metrics: dict = {"turn_started": started}
+    wall_started = time()
+    context = {}
     route = "RAG"
 
     async def produce():
@@ -86,7 +88,10 @@ async def turn_events(
                     offer_speech(complete)
 
         try:
-            replay = app_state.get_replay(session_id, turn_id)
+            durable = practice_store.replay(session_id, turn_id)
+            if durable and not durable[1]:
+                raise TurnConflict()
+            replay = durable[0] if durable else app_state.get_replay(session_id, turn_id)
             if replay:
                 previous_action, previous_query, result = replay
                 if (action, query) != (previous_action, previous_query):
@@ -96,16 +101,31 @@ async def turn_events(
                 await publish_text(result["text"])
             else:
                 result = {"text": "", "explanation": None, "quiz": None}
-                next_progress = app_state.get_quiz_progress(session_id)
+                revision, previous_progress = app_state.practice_snapshot(session_id)
+                next_progress = previous_progress
+                attempt = None
+                pending_coaching = []
                 history = app_state.get_history(session_id)
-                async with aclosing(tutor_events(query, action, next_progress, history, metrics)) as events:
+                resolved_action = choose_action(action, query, previous_progress)
+                if expected_practice and resolved_action not in {"ask", "start"} and (
+                    expected_practice != practice_state_key(previous_progress)
+                ):
+                    raise TurnConflict()
+                if previous_progress and resolved_action != "ask":
+                    context.update(round=previous_progress.round_id, scenario=previous_progress.active_id,
+                                   attempt=previous_progress.attempt_number, action=resolved_action)
+                async with aclosing(tutor_events(query, resolved_action, next_progress, history, metrics)) as events:
                     async for event in events:
                         match event["type"]:
                             case "chunk":
                                 result["text"] += event["content"]
-                                await publish_text(event["content"])
+                                if resolved_action == "answer":
+                                    pending_coaching.append(event["content"])
+                                else:
+                                    await publish_text(event["content"])
                             case "outcome":
                                 next_progress, route = event["progress"], event["route"]
+                                attempt = event.get("attempt")
                             case "evaluating":
                                 await output.put(event)
                             case "explanation" | "quiz":
@@ -113,8 +133,19 @@ async def turn_events(
                 if not result["text"].strip():
                     raise ValueError("Empty tutor response")
                 result["route"] = route
-                if not app_state.commit_turn(session_id, canceled, turn_id, action, query, next_progress, result):
+                if not app_state.commit_turn(
+                    session_id, canceled, turn_id, action, query, next_progress, result,
+                    expected_revision=revision, previous_progress=previous_progress, attempt=attempt,
+                ):
+                    if not canceled.is_set():
+                        raise TurnConflict()
                     return
+                if result["quiz"] and resolved_action in {"start", "next", "retry"}:
+                    quiz = result["quiz"]
+                    context.update(round=quiz["round_id"], scenario=quiz["scenario_id"],
+                                   attempt=quiz["attempt_number"], action=resolved_action, phase=quiz["phase"])
+                for text in pending_coaching:
+                    await publish_text(text)
 
             metrics["t_llm_done"] = perf_counter() - started
             for kind in ("quiz", "explanation"):
@@ -144,16 +175,31 @@ async def turn_events(
                 await work
         except Exception as error:
             status = "error"
+            metrics["turn_error"] = type(error).__name__
             logger.warning("Tutor turn failed trace=%s error=%s", trace, type(error).__name__)
-            await output.put({"type": "error", "message": turn_error(error)})
+            event = {"type": "error", "message": turn_error(error)}
+            if isinstance(error, TurnConflict):
+                event["code"] = "practice_conflict"
+            await output.put(event)
         finally:
             for task in (work, interrupt):
                 if not task.done():
                     task.cancel()
             await asyncio.gather(work, interrupt, return_exceptions=True)
-        metrics["turn_ms"] = round((perf_counter() - started) * 1000, 1)
-        logger.info("Tutor turn trace=%s route=%s status=%s metrics=%s", trace, route, status, metrics)
+        report(status)
         await output.put({"type": "done", "status": status, "route": route, "trace_id": trace, "server_metrics": metrics})
+
+    reported = False
+
+    def report(status):
+        nonlocal reported
+        if reported:
+            return
+        reported = True
+        metrics.pop("turn_started", None)
+        metrics["turn_ms"] = round((perf_counter() - started) * 1000, 1)
+        telemetry("server_turn", session_id=session_id, trace_id=trace, client_turn_id=turn_id, started=wall_started,
+                  status=status, route=route, metrics=metrics, **context)
 
     orchestrator = asyncio.create_task(orchestrate())
     try:
@@ -173,3 +219,4 @@ async def turn_events(
         finally:
             # A disconnected SSE client can cancel the cleanup await as well.
             active_turns -= 1
+            report("disconnected")

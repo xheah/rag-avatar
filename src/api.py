@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from time import time
 from typing import Annotated, Literal
 
 import av
@@ -15,11 +16,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import websockets
 
+from src import practice_store
 from src.access import COOKIE, GUEST_LIFETIME, guest_secret, limit_requests, read_guest, session_key, sign_guest
 from src.config import BASE_DIR, STT_ENDPOINT_MS
-from src.tutor import TurnAction, scenarios
+from src.rubric import configured_weights
+from src.telemetry import emit as telemetry
+from src.tutor import TurnAction, public_progress, scenarios
 from src.turns import turn_events
-from src.utils.state import app_state
+from src.utils.state import QuizProgress, app_state
 from src.vectorstore.playbook import load_playbook
 
 logger = logging.getLogger("uvicorn.error").getChild("sales_tutor")
@@ -46,6 +50,9 @@ async def lifespan(_: FastAPI):
     if os.getenv("TUTOR_ENV") == "production" and len(guest_secret()) < 32:
         raise RuntimeError("Set TUTOR_SESSION_SECRET to a random secret of at least 32 characters")
     scenarios()
+    configured_weights()
+    with practice_store.database():
+        pass
     load_playbook()
 
     async def expire_idle_sessions():
@@ -75,6 +82,7 @@ class ChatRequest(BaseModel):
     action: TurnAction = "auto"
     speak: bool = True
     speech_format: Literal["default", "video"] = "default"
+    expected_practice: Annotated[str, Field(max_length=140)] | None = None
 
 
 class ClearRequest(BaseModel):
@@ -84,16 +92,35 @@ class ClearRequest(BaseModel):
 class Offer(BaseModel):
     sdp: str = Field(min_length=1, max_length=65_536)
     type: Literal["offer"]
+    session_id: SessionId | None = None
 
 
 class ClientTiming(BaseModel):
-    trace_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+    event: Literal["browser_turn"] = "browser_turn"
+    session_id: SessionId | None = None
+    trace_id: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")] | None = None
+    client_turn_id: SessionId | None = None
     input: Literal["text", "voice", "control"]
+    avatar: Literal["rive", "simli"] = "rive"
     first_text_ms: Duration | None = None
     first_audio_ms: Duration | None = None
     speech_final_ms: Duration | None = None
+    speech_onset_before_request_ms: Duration | None = None
+    speech_end_before_request_ms: Duration | None = None
+    transcript_final_before_request_ms: Duration | None = None
+    end_of_turn_before_request_ms: Duration | None = None
+    interrupted_ms: Duration | None = None
+    output_ceased_ms: Duration | None = None
     end_ms: Duration
     buffer_underruns: Annotated[int, Field(ge=0, le=10_000)] = 0
+
+
+class ClientEvent(BaseModel):
+    event: Literal["simli_session", "avatar_failure", "voice_failure", "backchannel", "vad_misfire", "transport_failure"]
+    session_id: SessionId
+    provider: Literal["simli", "rive", "deepgram", "vad", "browser"]
+    fallback: Literal["rive", "text", "manual_stop", "static_avatar"] | None = None
+    duration_ms: Duration | None = None
 
 
 @app.get("/", response_class=FileResponse)
@@ -128,18 +155,23 @@ async def video_avatar(request: Request):
     if not api_key or not os.getenv("CARTESIA_API_KEY"):
         raise HTTPException(503, "Video avatar requires Simli and Cartesia keys.")
 
+    config = {
+        "faceId": os.getenv("SIMLI_FACE_ID") or SIMLI_DEFAULT_FACE,
+        "maxSessionLength": 300,
+        "maxIdleTime": 60,
+        "streaming_width": 1280,
+        "streaming_height": 720,
+    }
+    background_id = os.getenv("SIMLI_BACKGROUND_ID", "").strip()
+    if background_id:
+        config["background_id"] = background_id
+
     try:
         async with httpx.AsyncClient(timeout=6) as client:
             response = await client.post(
                 "https://api.simli.ai/compose/token",
                 headers={"x-simli-api-key": api_key},
-                json={
-                    "faceId": os.getenv("SIMLI_FACE_ID") or SIMLI_DEFAULT_FACE,
-                    "maxSessionLength": 300,
-                    "maxIdleTime": 60,
-                    "streaming_width": 1280,
-                    "streaming_height": 720,
-                },
+                json=config,
             )
             response.raise_for_status()
             payload = response.json()
@@ -149,14 +181,16 @@ async def video_avatar(request: Request):
     token = payload.get("session_token") if isinstance(payload, dict) else None
     if not isinstance(token, str) or not token:
         raise HTTPException(502, "The video avatar service is unavailable.")
+    if background_id and payload.get("warnings"):
+        logger.warning("Simli returned setup warnings. Check the configured background ID and face.")
     return JSONResponse({"session_token": token}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/telemetry", status_code=204)
-async def receive_telemetry(request: Request, timing: ClientTiming):
-    session_key(request, "telemetry")
+async def receive_telemetry(request: Request, timing: ClientTiming | ClientEvent):
+    key = session_key(request, timing.session_id or "telemetry")
     limit_requests(request, "telemetry", 120)
-    logger.info("Browser turn %s", timing.model_dump_json(exclude_none=True))
+    telemetry(timing.event, session_id=key, **timing.model_dump(exclude_none=True, exclude={"event", "session_id"}))
 
 
 @app.websocket("/ws/control")
@@ -181,7 +215,9 @@ async def control_socket(ws: WebSocket, session_id: str = Query(default="react_u
             except json.JSONDecodeError:
                 continue
             if isinstance(data, dict) and data.get("type") == "barge_in":
-                app_state.get_cancel_event(key).set()
+                turn_id = data.get("turn_id")
+                if turn_id is None or isinstance(turn_id, str):
+                    app_state.interrupt_turn(key, turn_id)
     except WebSocketDisconnect:
         pass
 
@@ -200,7 +236,7 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
     async def sse():
         async with aclosing(turn_events(
             req.message.strip(), key, action=req.action, audio=req.speak,
-            turn_id=req.turn_id, video_audio=req.speech_format == "video",
+            turn_id=req.turn_id, video_audio=req.speech_format == "video", expected_practice=req.expected_practice,
         )) as events:
             async for event in events:
                 yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
@@ -215,7 +251,9 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
 async def chat_endpoint(request: Request, req: ChatRequest):
     key = validate_turn(request, req)
     result = {"response": "", "thoughts": "", "explanation": None, "quiz": None}
-    async with aclosing(turn_events(req.message.strip(), key, action=req.action, turn_id=req.turn_id)) as events:
+    async with aclosing(turn_events(
+        req.message.strip(), key, action=req.action, turn_id=req.turn_id, expected_practice=req.expected_practice,
+    )) as events:
         async for event in events:
             match event["type"]:
                 case "chunk":
@@ -238,10 +276,20 @@ async def clear_session(request: Request, req: ClearRequest):
     key = session_key(request, req.session_id)
     limit_requests(request, "clear", 20)
     app_state.clear_session(key)
+    practice_store.delete_session(key)
     return {"status": "cleared"}
 
 
-async def process_audio_track(track, get_channel):
+@app.get("/api/practice/{session_id}")
+async def restore_practice(request: Request, session_id: SessionId):
+    key = session_key(request, session_id)
+    limit_requests(request, "practice", 60)
+    progress, attempts = practice_store.restore(key)
+    quiz = public_progress(QuizProgress(**progress), scenarios()) if progress else None
+    return JSONResponse({"quiz": quiz, "attempts": attempts}, headers={"Cache-Control": "no-store"})
+
+
+async def process_audio_track(track, get_channel, *, session_id=None):
     key = os.getenv("DEEPGRAM_API_KEY")
     if not key:
         return
@@ -249,23 +297,31 @@ async def process_audio_track(track, get_channel):
         "wss://api.deepgram.com/v1/listen?model=nova-2&encoding=linear16&sample_rate=16000"
         f"&channels=1&smart_format=true&interim_results=true&endpointing={STT_ENDPOINT_MS}"
     )
+    started, submitted_samples, provider_duration = time(), 0, None
     resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
     try:
         async with websockets.connect(
             url, additional_headers={"Authorization": f"Token {key}"}, open_timeout=4, close_timeout=1,
         ) as socket:
             async def receive():
+                nonlocal provider_duration
                 async for result in socket:
+                    if isinstance(result, str):
+                        message = json.loads(result)
+                        if message.get("type") == "Metadata" and isinstance(message.get("duration"), (float, int)):
+                            provider_duration = message["duration"]
                     channel = get_channel()
                     if channel and channel.readyState == "open" and isinstance(result, str):
                         channel.send(result)
 
             async def send():
+                nonlocal submitted_samples
                 while True:
                     frame = await track.recv()
                     for sample in resampler.resample(frame):
                         # Mono signed-16 samples occupy two bytes. Skip any plane padding.
                         await socket.send(bytes(sample.planes[0])[:sample.samples * 2])
+                        submitted_samples += sample.samples
 
             tasks = asyncio.create_task(receive()), asyncio.create_task(send())
             try:
@@ -278,7 +334,10 @@ async def process_audio_track(track, get_channel):
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as error:
-        logger.info("Voice transcription ended: %s", type(error).__name__)
+        telemetry("provider_error", session_id=session_id, provider="deepgram", error=type(error).__name__, fallback="text")
+    finally:
+        telemetry("deepgram_session", session_id=session_id, started=started,
+                  submitted_seconds=submitted_samples / 16000, provider_seconds=provider_duration)
 
 
 @app.get("/api/voice_config")
@@ -290,7 +349,7 @@ async def voice_config(request: Request):
 
 @app.post("/api/offer")
 async def offer(request: Request, params: Offer):
-    session_key(request, "voice")
+    key = session_key(request, params.session_id or "voice")
     limit_requests(request, "voice", 12)
     if not os.getenv("DEEPGRAM_API_KEY"):
         raise HTTPException(503, "Microphone transcription is unavailable. You can still type.")
@@ -338,7 +397,7 @@ async def offer(request: Request, params: Offer):
         if track.kind == "audio" and track_task is None:
             async def process():
                 try:
-                    await process_audio_track(track, lambda: channel)
+                    await process_audio_track(track, lambda: channel, session_id=key)
                 finally:
                     await close()
             track_task = asyncio.create_task(process())

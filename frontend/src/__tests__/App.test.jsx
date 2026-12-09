@@ -20,7 +20,7 @@
 import { Buffer } from 'node:buffer';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module-level mocks — MUST appear before any dynamic import of App
@@ -241,7 +241,12 @@ describe('Video avatar', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith('/api/offer', expect.anything()));
     const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
     const channel = peer.createDataChannel.mock.results[0].value;
-    await act(async () => { channel.onopen(); MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
+    await act(async () => {
+      channel.onopen();
+      const vad = MicVAD.new.mock.calls.at(-1)[0];
+      vad.onSpeechStart();
+      vad.onSpeechRealStart();
+    });
     expect(client.ClearBuffer).toHaveBeenCalledOnce();
     expect(source.stop).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent('You’re speaking');
@@ -256,6 +261,28 @@ describe('Video avatar', () => {
     expect(office).toBeVisible();
     expect(audioSources).toHaveLength(2);
     expect(audioSources.at(-1).buffer.getChannelData()).toEqual(samples);
+  });
+
+  it('clears Simli buffering and rejects a late playback onset after cancellation', async () => {
+    simli.level = 0;
+    const samples = new Float32Array(441).fill(0.25);
+    setupFetch([
+      { type: 'chunk', format: 'text', content: 'Objection audio.' },
+      { type: 'audio_chunk', content: Buffer.from(samples.buffer).toString('base64'), sample_rate: 44100 },
+    ], 'short-lived-token');
+    const App = await importApp();
+    const { container } = render(<App />);
+    container.querySelector('audio').srcObject = { getAudioTracks: () => [{}] };
+    await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
+    await sendViaEnter('Read the objection');
+    expect(simli.client.sendAudioData).toHaveBeenCalled();
+    expect(audioSources).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel reply' }));
+    expect(simli.client.ClearBuffer).toHaveBeenCalledOnce();
+    simli.level = 0.2;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    expect(audioSources).toHaveLength(0);
+    expect(screen.queryByLabelText('Nathan’s speech captions')).toBeNull();
   });
 
   it('keeps Rive available when Simli is not configured', async () => {
@@ -332,6 +359,7 @@ beforeEach(() => {
   audioSources.length = 0;
   localStorage.removeItem('sales-tutor-theme');
   localStorage.removeItem('sales-tutor-spoken-replies');
+  localStorage.removeItem('sales-tutor-practice-session');
   if (typeof Element !== 'undefined') {
     Element.prototype.scrollIntoView = () => {};
   }
@@ -517,45 +545,60 @@ describe('App — SSE event handling', () => {
   });
 
   it('keeps assessment and the tutor explanation in on-demand drawers', async () => {
-    const feedback = 'Your score is 75 percent. You acknowledged the budget. Ask how they measure value.';
+    const feedback = 'You acknowledged the budget. Ask how they measure value.';
     const question = 'How would you handle a discount request?';
-    const reply = `${feedback}\n\nNext scenario. ${question}`;
     setupFetch([
-      { type: 'chunk', format: 'text', content: reply },
+      { type: 'chunk', format: 'text', content: feedback },
       { type: 'quiz', content: {
-        scenario: question,
-        phase: 'question',
-        number: 2,
-        total: 10,
-        feedback: { score: 75, strength: 'You acknowledged the budget.', next_step: 'Ask how they measure value.' },
+        scenario: question, phase: 'feedback', number: 1, total: 10, attempt_number: 1, round_id: 'round-1',
+        feedback: {
+          score: 75, strength: 'You acknowledged the budget.', focus_skill: 'acknowledgement',
+          primary_weakness: 'Clarify value.', retry_instruction: 'Ask how they measure value.',
+          labels: { acknowledgement: 'Acknowledgement' },
+          criteria: [{ id: 'acknowledgement', evidence: 'I would ask about the budget.', level: 3, max_level: 4,
+            reason: 'You identified the buying constraint.' }],
+        },
       } },
-      { type: 'explanation', content: {
-        summary: 'You met three of four criteria.',
-        criteria: [{ text: 'Acknowledge the concern.', met: true }],
-      } },
+      { type: 'explanation', content: { summary: 'Clarify value.' } },
     ]);
     const App = await importApp();
     render(<App />);
 
     await sendViaEnter('I would ask about the budget.');
-    expect(screen.getByRole('button', { name: 'Scenario 2 of 10' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Skip scenario' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '75% View feedback' }));
+    const progress = screen.getByRole('group', { name: 'Practice progress' });
+    expect(progress).toHaveTextContent('Scenario 1 of 10 Attempt 1');
+    expect(within(progress).getByRole('button', { name: 'Read objection' })).toBeVisible();
+    expect(within(progress).queryByRole('button', { name: /Scenario 1/ })).toBeNull();
+    const actions = within(screen.getByRole('group', { name: 'After your attempt' }));
+    expect(actions.getByRole('button', { name: 'Retry objection' })).toHaveClass('button--primary');
+    expect(actions.getByRole('button', { name: 'Next scenario' })).toBeVisible();
+    expect(screen.queryByText('75%')).toBeNull();
+    fireEvent.click(actions.getByRole('button', { name: 'Review feedback' }));
     expect(screen.getByRole('dialog', { name: 'Assessment feedback' })).toBeVisible();
-    expect(screen.getByText('Met · Acknowledge the concern.')).toBeVisible();
+    const breakdown = screen.getByRole('button', { name: 'Competency breakdown' });
+    const panel = document.getElementById(breakdown.getAttribute('aria-controls'));
+    expect(breakdown).toHaveAttribute('aria-expanded', 'false');
+    expect(panel).toHaveAttribute('inert');
+    fireEvent.click(breakdown);
+    expect(breakdown).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).not.toHaveAttribute('inert');
+    expect(within(panel).getByText('You identified the buying constraint.')).toBeVisible();
+    fireEvent.click(breakdown);
+    expect(breakdown).toHaveAttribute('aria-expanded', 'false');
+    expect(panel).toHaveAttribute('inert');
     fireEvent.click(screen.getByRole('button', { name: 'Close assessment feedback' }));
     const log = openTranscript();
     expect(log.children).toHaveLength(2);
     const userBody = screen.getByRole('article', { name: 'You' });
     const tutorBody = screen.getByRole('article', { name: 'Tutor' });
     expect(userBody.querySelector('.message-copy')).toHaveTextContent('I would ask about the budget.');
-    expect(tutorBody.querySelector('.message-copy')).toHaveTextContent(`${feedback} Next scenario. ${question}`);
+    expect(tutorBody.querySelector('.message-copy')).toHaveTextContent(feedback);
     const summary = screen.getByText('Thinking');
     const details = summary.closest('details');
     expect(details).not.toHaveAttribute('open');
     await act(async () => { fireEvent.click(summary); });
     expect(details).toHaveAttribute('open');
-    expect(screen.getByText('You met three of four criteria.')).toBeVisible();
+    expect(screen.getByText('Clarify value.')).toBeVisible();
     await act(async () => { fireEvent.click(summary); });
     expect(details).not.toHaveAttribute('open');
   });
@@ -611,12 +654,71 @@ describe('App — SSE event handling', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Transcribing');
     expect(screen.getByLabelText('Live transcript')).toHaveTextContent('Start');
     await act(async () => { transcript('Start quiz', true); });
-    expect(screen.getByLabelText('Your speech captions')).toHaveTextContent('Start quiz');
+    expect(await screen.findByLabelText('Your speech captions')).toHaveTextContent('Start quiz');
     expect(screen.getByRole('status')).toHaveTextContent('Nathan speaking');
 
-    await act(async () => { MicVAD.new.mock.calls.at(-1)[0].onSpeechStart(); });
+    await act(async () => {
+      const detector = MicVAD.new.mock.calls.at(-1)[0];
+      detector.onSpeechStart();
+      detector.onSpeechRealStart();
+    });
     expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent('You’re speaking');
+  });
+
+  it('holds a mid-sentence boundary, ignores overlapping backchannels and ignores VAD misfires', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchSpy = setupFetch([
+        { type: 'chunk', format: 'text', content: 'Keep talking.' },
+        { type: 'audio_chunk', content: 'AAAAAA==' },
+      ]);
+      const App = await importApp();
+      const { MicVAD } = await import('@ricky0123/vad-web');
+      render(<App />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic on' })); });
+      const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+      const channel = peer.createDataChannel.mock.results[0].value;
+      const vad = MicVAD.new.mock.calls.at(-1)[0];
+      const turnCount = () => fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream').length;
+      const transcript = text => channel.onmessage({ data: JSON.stringify({
+        type: 'Results', is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] },
+      }) });
+      await act(async () => { channel.onopen(); });
+      await sendViaEnter('Read the objection');
+      const firstAudio = audioSources.at(-1);
+      await act(async () => { vad.onSpeechStart(); vad.onVADMisfire(); });
+      expect(firstAudio.stop).not.toHaveBeenCalled();
+      await act(async () => { vad.onSpeechStart(); transcript('okay'); vad.onSpeechRealStart(); vad.onSpeechEnd(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      expect(turnCount()).toBe(1);
+      expect(firstAudio.stop).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vad.onSpeechStart();
+        vad.onSpeechRealStart();
+        vad.onSpeechEnd();
+        transcript('I understand the cost.');
+        await vi.advanceTimersByTimeAsync(100);
+        vad.onSpeechStart();
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(turnCount()).toBe(1);
+      await act(async () => {
+        transcript('What is your budget?');
+        vad.onSpeechEnd();
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(turnCount()).toBe(2);
+      const requests = fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream');
+      expect(JSON.parse(requests[1][1].body).message).toBe('I understand the cost. What is your budget?');
+      const secondAudio = audioSources.at(-1);
+      await act(async () => { vad.onSpeechStart(); vad.onSpeechRealStart(); });
+      expect(firstAudio.stop).toHaveBeenCalledOnce();
+      expect(secondAudio.stop).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores a late final transcript after muting the microphone mid-interruption', async () => {
@@ -635,7 +737,7 @@ describe('App — SSE event handling', () => {
     await act(async () => { channel.onopen(); });
     await sendViaEnter('Start practice');
     const vad = MicVAD.new.mock.calls.at(-1)[0];
-    await act(async () => { vad.onSpeechStart(); });
+    await act(async () => { vad.onSpeechStart(); vad.onSpeechRealStart(); });
     expect(audioSources.at(-1).stop).toHaveBeenCalledOnce();
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Turn mic off' })); });

@@ -16,8 +16,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout, expect
 import pytest
 import uvicorn
 
-from src.llm.prompts import QuizFeedback
-from src.llm.tutor import GradeAssessment
+from tests.practice_helpers import assessment
 
 
 @pytest.fixture
@@ -33,7 +32,7 @@ def practice_server():
     samples = [0.15 * math.sin(i * 2 * math.pi * 180 / rate) for i in range(rate // 5)]
     packet = base64.b64encode(struct.pack(f"<{len(samples)}f", *samples)).decode()
 
-    async def grade(question, document, answer, metrics):
+    async def grade(scenario_id, document, answer, metrics, *, passages):
         assert "Rubric/Key Points:" in document
         if answer == "I would still be thinking about value.":
             try:
@@ -41,26 +40,14 @@ def practice_server():
             finally:
                 grading_disconnected.set()
             raise AssertionError("Interrupted grade was allowed to finish")
-        if "Competitor X" in question:
+        if answer == "my product has native api":
+            return assessment(answer, 0, instruction="Acknowledge and validate the objection.")
+        if scenario_id == "scenario_2":
             assert "verified features" in answer
-            score, strength, next_step = (
-                67, "You compared features fairly.", "Tie that comparison to the buyer’s workflow.",
-            )
-        else:
-            assert "too expensive" in question
-            if answer == "my product has native api":
-                score, strength, next_step = (
-                    0, "You mentioned a feature.", "Acknowledge and validate the objection.",
-                )
-            else:
-                assert "value" in answer
-                score, strength, next_step = (
-                    50, "You acknowledged the price concern.", "Ask what outcome would justify the cost.",
-                )
-        return GradeAssessment(
-            f"Score: {score}%. {strength} {next_step}",
-            QuizFeedback(score=score, strength=strength, next_step=next_step),
-        )
+            return assessment("verified features", 3, scenario_id=scenario_id, strength="You compared features fairly.")
+        assert "too expensive" in document and "value" in answer
+        return assessment(answer, 2, strength="You acknowledged the price concern.",
+                          instruction="Ask what outcome would justify the cost.")
 
     async def talk(text_queue, emit, metrics, *, video_audio):
         await text_queue.get()
@@ -74,7 +61,7 @@ def practice_server():
             await emit({"type": "audio_chunk", "content": packet, "sample_rate": rate, "encoding": "pcm_f32le"})
             await asyncio.sleep(0.07)
 
-    async def transcribe(track, get_channel):
+    async def transcribe(track, get_channel, *, session_id=None):
         # Wait for microphone data to traverse the real WebRTC connection.
         await track.recv()
         while True:
@@ -152,62 +139,129 @@ def test_text_practice_drawers_and_completed_round(practice_server, text_browser
 
         page.get_by_role("button", name="Spoken replies").click()
         page.get_by_role("button", name="Start practice").click()
-        expect(page.get_by_role("button", name="Scenario 1 of 10")).to_be_visible()
+        expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
         expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
 
         send_text(page, "my product has native api")
-        expect(page.get_by_role("button", name="Scenario 2 of 10")).to_be_visible()
-        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Score: 0%.")
-        page.get_by_role("button", name="0% View feedback").click()
-        assessment = page.get_by_role("dialog", name="Assessment feedback")
-        expect(assessment).to_contain_text("0%")
-        expect(assessment).to_contain_text("Acknowledge and validate the objection.")
-        assessment.get_by_text("Rubric criteria", exact=True).click()
-        expect(assessment.get_by_role("listitem").filter(has_text="Acknowledge and validate the objection.")).to_be_visible()
+        expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 1", exact=True)).to_be_visible()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Acknowledge and validate the objection.")
+        actions = page.get_by_role("group", name="After your attempt")
+        retry = actions.get_by_role("button", name="Retry objection")
+        expect(retry).to_be_focused()
+        expect(retry).to_have_css("background-color", "rgb(197, 235, 209)")
+        page.set_viewport_size({"width": 320, "height": 500})
+        expect(actions).to_be_in_viewport(ratio=1)
+        expect(page.get_by_role("button", name="Read objection")).to_be_in_viewport(ratio=1)
+        for name in ("Retry objection", "Next scenario", "Review feedback"):
+            expect(actions.get_by_role("button", name=name)).to_be_in_viewport(ratio=1)
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.get_by_role("button", name="Review feedback").click()
+        feedback = page.get_by_role("dialog", name="Assessment feedback")
+        expect(feedback).to_contain_text("0%")
+        requirements = feedback.get_by_role("button", name="Scenario requirements")
+        requirements.evaluate("""button => {
+            const panel = document.getElementById(button.getAttribute('aria-controls'));
+            window.requirementsTransitions = 0;
+            panel.addEventListener('transitionrun', event => {
+                if (event.target === panel && event.propertyName === 'grid-template-rows') {
+                    window.requirementsTransitions++;
+                }
+            });
+        }""")
+        requirements.press("Enter")
+        expect(requirements).to_have_attribute("aria-expanded", "true")
+        requirements_panel = feedback.get_by_role("region", name="Scenario requirements")
+        expect(requirements_panel.get_by_role("listitem").filter(
+            has_text="Acknowledge and validate the objection.",
+        )).to_be_visible()
+        page.wait_for_function("window.requirementsTransitions === 1")
+        requirements.press("Space")
+        page.wait_for_function("window.requirementsTransitions === 2")
+        expect(requirements).to_have_attribute("aria-expanded", "false")
+        expect(requirements).to_be_focused()
+        page.emulate_media(reduced_motion="reduce")
+        requirements.press("Enter")
+        expect(requirements_panel).to_have_css("transition-property", "none")
+        page.emulate_media(reduced_motion="no-preference")
         page.keyboard.press("Escape")
-        expect(assessment).to_have_count(0)
-        expect(page.get_by_role("button", name="0% View feedback")).to_be_focused()
+        expect(feedback).to_have_count(0)
+        expect(page.get_by_role("button", name="Review feedback")).to_be_focused()
 
-        send_text(page, "I would compare verified features and discuss their value for the buyer.")
-        expect(page.get_by_role("button", name="Scenario 3 of 10")).to_be_visible()
+        page.get_by_role("button", name="Retry objection").click()
+        expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 2", exact=True)).to_be_visible()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        send_text(page, "I understand the cost. Which outcomes would justify the value?")
+        page.get_by_role("button", name="Review feedback").click()
+        feedback.get_by_role("button", name="Compare attempts").click()
+        comparison = feedback.get_by_role("region", name="Compare attempts")
+        expect(comparison).to_contain_text("0% → 50% (+50 points)")
+        expect(comparison).to_contain_text("Which outcomes would justify the value?")
+        feedback.get_by_role("button", name="Previous attempts").click()
+        history = feedback.get_by_role("region", name="Previous attempts")
+        history.get_by_role("button", name="Scenario 1 · Attempt 1 0%").click()
+        expect(history.get_by_role("region", name="Scenario 1 · Attempt 1 0%")).to_contain_text(
+            "Acknowledge and validate the objection.",
+        )
+        page.keyboard.press("Escape")
+        page.reload()
+        expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 2", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Next scenario").click()
+        expect(page.get_by_text("Scenario 2 of 10", exact=True)).to_be_visible()
+
+        send_text(page, "I would compare verified features and discuss their value for the buyer. " * 22)
+        expect(page.get_by_role("button", name="Review feedback")).to_be_visible()
+        expect(page.get_by_role("button", name="Next scenario")).to_be_enabled()
         drawer = open_transcript(page)
         expect(drawer).to_be_visible()
         assert stage.bounding_box() == bounds
+        for width, height in ((1280, 800), (360, 640)):
+            page.set_viewport_size({"width": width, "height": height})
+            log = drawer.get_by_role("log", name="Chat messages")
+            toolbar = drawer.get_by_role("button", name="Practice history").bounding_box()
+            log_box = log.bounding_box()
+            assert 0 <= log_box["y"] - toolbar["y"] - toolbar["height"] < 24
+            assert log.evaluate("node => node.scrollHeight > node.clientHeight && node.scrollTop === 0")
+            expect(log.get_by_role("article").first).to_be_in_viewport()
+        page.set_viewport_size({"width": 1280, "height": 800})
         answer = drawer.get_by_role("article", name="Tutor").last.locator(".message-copy")
-        expect(answer).to_contain_text("Score: 67%.")
         expect(answer).to_contain_text("You compared features fairly.")
         thinking = drawer.get_by_text("Thinking", exact=True).last
         details = thinking.locator("xpath=..")
         expect(details).to_have_js_property("open", False)
         thinking.focus()
         page.keyboard.press("Enter")
-        expect(details.get_by_text("I graded your answer to scenario 2", exact=False)).to_be_visible()
+        expect(details.get_by_text("Clarify what the prospect needs.", exact=True)).to_be_visible()
         page.keyboard.press("Space")
         expect(details).to_have_js_property("open", False)
         drawer.get_by_role("button", name="Close transcript").click()
         expect(page.get_by_role("button", name="Open transcript")).to_be_focused()
 
+        page.get_by_role("button", name="Next scenario").click()
+        expect(page.get_by_text("Scenario 3 of 10", exact=True)).to_be_visible()
         page.get_by_role("button", name="Ask Nathan").click()
-        expect(page.get_by_role("button", name="Scenario 3 of 10")).to_have_count(0)
+        expect(page.get_by_text("Scenario 3 of 10", exact=True)).to_have_count(0)
         send_text(page, "How do I handle a price objection?")
         expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Ask what outcome would justify a higher price.")
         page.get_by_role("button", name="Practice", exact=True).click()
         for number in range(3, 11):
-            page.get_by_role("button", name=f"Scenario {number} of 10").click()
+            progress = page.locator(".practice-progress")
+            expect(progress.get_by_text(f"Scenario {number} of 10", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Read objection").click()
             scenario = page.get_by_role("dialog", name="Current scenario")
             expect(scenario).to_be_visible()
             scenario.get_by_role("button", name="Skip scenario").click()
+        page.get_by_role("button", name="Practice summary").click()
         summary = page.get_by_role("dialog", name="Practice summary")
         expect(summary).to_be_visible()
         expect(summary).to_contain_text("Practice complete")
-        expect(summary).to_contain_text("2 responses assessed")
+        expect(summary).to_contain_text("3 responses assessed")
         expect(summary).to_contain_text("0%")
-        expect(summary).to_contain_text("67%")
+        expect(summary).to_contain_text("75%")
         expect(summary.get_by_text("Scenario 3", exact=False)).to_have_count(0)
         page.keyboard.press("Escape")
         page.get_by_role("button", name="Start practice").click()
-        expect(page.get_by_role("button", name="Scenario 1 of 10")).to_be_visible()
-        expect(page.get_by_role("button", name="View feedback")).to_have_count(0)
+        expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Review feedback")).to_have_count(0)
 
         page.set_viewport_size({"width": 320, "height": 500})
         page.get_by_role("button", name="Type a response").click()
@@ -262,6 +316,20 @@ def voice_practice_page(practice_server, playwright_ctx):
             await context.resume();
             const recording = Uint8Array.from(atob(window.micRecording), char => char.charCodeAt(0)).buffer;
             const speech = await context.decodeAudioData(recording);
+            window.playBackgroundNoise = () => {
+                const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+                const data = buffer.getChannelData(0);
+                let seed = 101;
+                for (let i = 0; i < data.length; i++) {
+                    seed = (seed * 16807) % 2147483647;
+                    data[i] = (seed / 2147483647 - 0.5) * 0.016;
+                }
+                const noise = context.createBufferSource();
+                noise.micFixture = true;
+                noise.buffer = buffer;
+                noise.connect(destination);
+                noise.start();
+            };
             window.interrupt = () => {
                 const input = context.createBufferSource();
                 input.micFixture = true;
@@ -303,24 +371,23 @@ def test_voice_practice_uses_the_same_feedback_and_can_stop_audio(practice_serve
     _, utterances, _ = practice_server
     page = voice_practice_page
     utterances.put("Start practice")
-    expect(page.get_by_role("button", name="Scenario 1 of 10")).to_be_visible()
-    expect(page.get_by_role("status")).to_have_text("Nathan speaking")
+    expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
+    expect(page.get_by_role("status")).to_have_text("Prospect speaking")
     expect(page.get_by_label("Nathan’s speech captions")).to_have_text("Your product")
     page.get_by_role("button", name="Stop reply").click()
     expect(page.get_by_role("status")).to_have_text("Listening")
 
     utterances.put("I would acknowledge the price and ask about value.")
     expect(page.get_by_label("Your speech captions")).to_contain_text("I would acknowledge the price")
-    expect(page.get_by_role("button", name="Scenario 2 of 10")).to_be_visible()
+    expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Stop reply")).to_be_visible()
     page.get_by_role("button", name="Stop reply").click()
     expect(page.get_by_role("status")).to_have_text("Listening")
     drawer = open_transcript(page)
     answer = drawer.get_by_role("article", name="Tutor").last.locator(".message-copy")
-    expect(answer).to_contain_text("How does your product differ from Competitor X?")
-    expect(answer).to_contain_text("Score: 50%.")
+    expect(answer).to_contain_text("Ask what outcome would justify the cost.")
     drawer.get_by_text("Thinking", exact=True).last.click()
-    expect(drawer.get_by_text("I graded your answer to scenario 1", exact=False)).to_be_visible()
+    expect(drawer.get_by_text("Clarify what the prospect needs.", exact=True)).to_be_visible()
 
 
 
@@ -330,9 +397,13 @@ def test_spoken_interrupt_cancels_audio_then_a_pending_grade(practice_server, vo
     status = page.get_by_role("status")
     captions = page.get_by_label("Nathan’s speech captions")
     utterances.put("Start practice")
-    expect(page.get_by_role("button", name="Scenario 1 of 10")).to_be_visible()
+    expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
     expect(captions).to_have_text("Your product")
     initial = page.evaluate("window.replyAudio")
+    page.evaluate("window.playBackgroundNoise()")
+    page.wait_for_timeout(450)
+    assert page.evaluate("window.replyAudio.stopped") == initial["stopped"]
+    expect(status).to_have_text("Prospect speaking")
     started_at = page.evaluate("window.interrupt()")
     # VAD must stop already queued audio before any transcript arrives.
     expect(status).to_have_text("You’re speaking", timeout=1000)
@@ -351,16 +422,64 @@ def test_spoken_interrupt_cancels_audio_then_a_pending_grade(practice_server, vo
     page.evaluate("window.interrupt()")
     expect(status).to_have_text("You’re speaking", timeout=1000)
     assert grading_disconnected.wait(timeout=2), "The interrupted browser request left the grader running"
-    expect(page.get_by_role("button", name="Scenario 1 of 10")).to_be_visible()
-    expect(page.get_by_role("button", name="View feedback")).to_have_count(0)
+    expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Review feedback")).to_have_count(0)
     assert page.evaluate("window.replyAudio") == audio
 
     page.wait_for_function("window.micUtteranceEndedAt && performance.now() - window.micUtteranceEndedAt >= 500")
     utterances.put("I would acknowledge the price and ask about value.")
-    expect(page.get_by_role("button", name="Scenario 2 of 10")).to_be_visible()
-    expect(page.get_by_role("button", name="50% View feedback")).to_be_visible()
-    expect(status).to_have_text("Nathan speaking")
+    expect(page.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Review feedback")).to_be_visible()
+    expect(status).to_have_text("Nathan is coaching")
     expect(status).to_have_text("Listening", timeout=7000)
     drawer = open_transcript(page)
     expect(drawer.get_by_role("article", name="You")).to_have_count(3)
-    expect(drawer.get_by_text("Score: 50%.", exact=False)).to_have_count(1)
+    expect(drawer.get_by_text("Ask what outcome would justify the cost.", exact=False)).to_have_count(1)
+
+
+def test_drawer_slides_from_screen_edge_and_restores_focus(practice_server, text_browser):
+    url, _, _ = practice_server
+    page = text_browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="no-preference")
+    try:
+        page.goto(url)
+        page.evaluate("""() => {
+            window.drawerSlides = [];
+            document.addEventListener('transitionrun', event => {
+                if (event.propertyName !== 'translate' || event.pseudoElement
+                    || !event.target.matches('.conversation-drawer')) return;
+                const animation = event.target.getAnimations().find(item => item.transitionProperty === 'translate');
+                window.drawerSlides.push(animation.effect.getKeyframes().map(frame => frame.translate));
+            });
+        }""")
+        opener = page.get_by_role("button", name="Open transcript")
+        drawer = page.get_by_role("dialog", name="Transcript")
+        close = drawer.get_by_role("button", name="Close transcript")
+
+        opener.press("Enter")
+        page.wait_for_function("window.drawerSlides.length === 1")
+        assert page.evaluate("window.drawerSlides[0][0]").split()[0] == "100%"
+        expect(close).to_be_focused()
+        page.keyboard.press("Escape")
+        page.wait_for_function("window.drawerSlides.length === 2")
+        assert page.evaluate("window.drawerSlides[1][1]").split()[0] == "100%"
+        expect(drawer).to_have_count(0)
+        expect(opener).to_be_focused()
+
+        page.set_viewport_size({"width": 360, "height": 640})
+        opener.click()
+        page.wait_for_function("window.drawerSlides.length === 3")
+        assert page.evaluate("window.drawerSlides[2][0]").split()[-1] == "100%"
+        close.click()
+        page.wait_for_function("window.drawerSlides.length === 4")
+        assert page.evaluate("window.drawerSlides[3][1]").split()[-1] == "100%"
+        expect(drawer).to_have_count(0)
+
+        page.emulate_media(reduced_motion="reduce")
+        opener.click()
+        expect(drawer).to_have_css("transition-property", "none")
+        page.keyboard.press("Escape")
+        expect(drawer).to_have_count(0)
+        expect(opener).to_be_focused()
+        assert page.evaluate("window.drawerSlides.length") == 4
+    finally:
+        page.close()

@@ -211,3 +211,8 @@ def live_server_url():
             p.stop()
         except RuntimeError:
             pass
+
+
+@pytest.fixture(autouse=True)
+def isolated_practice_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("TUTOR_PRACTICE_DB", str(tmp_path / "practice.sqlite3"))

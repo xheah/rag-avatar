@@ -2,13 +2,17 @@
 
 import asyncio
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
 from functools import lru_cache
 import logging
 import re
 from time import perf_counter
 from typing import Literal
+from uuid import uuid4
 
+from src.config import GROQ_GRADER_MODEL
+from src.rubric import ANCHORS, GRADING_PROMPT_VERSION, LABELS, compare_attempts, configured_weights, weighted_score
 from src.llm.tutor import assess_answer, stream_coaching
 from src.utils.state import QuizProgress
 from src.vectorstore.database_creation import load_sales_scenarios
@@ -57,7 +61,7 @@ def choose_action(action: TurnAction, query: str, progress: QuizProgress | None)
         return "start"
     if message in {"stop", "stop quiz", "end quiz", "quit quiz", "stop practice", "end practice"} and progress:
         return "end"
-    if progress and re.fullmatch(r"(?:please )?(?:skip(?: this (?:scenario|question))?|next (?:scenario|question))", message):
+    if progress and (message == "continue" or re.fullmatch(r"(?:please )?(?:skip(?: this (?:scenario|question))?|next (?:scenario|question))", message)):
         return "next"
     if progress and message in {"retry", "try again", "retry scenario"}:
         return "retry"
@@ -66,23 +70,39 @@ def choose_action(action: TurnAction, query: str, progress: QuizProgress | None)
     return "ask"
 
 
-def public_progress(progress: QuizProgress, catalog: dict, feedback: dict | None = None) -> dict:
-    scenario = catalog.get(progress.active_id)
+def practice_state_key(progress):
+    if progress:
+        return f"{progress.round_id}:{progress.active_id}:{progress.phase}:{progress.attempt_number}"
+    return None
+
+
+def public_progress(progress: QuizProgress, catalog: dict) -> dict:
+    last = progress.last_attempt if progress.phase == "feedback" else None
     return {
-        "scenario": scenario.question if scenario else None,
-        "scenario_id": scenario.id if scenario else None,
+        "scenario": progress.scenario["question"] if progress.scenario else None,
+        "scenario_id": progress.active_id,
+        "round_id": progress.round_id,
+        "state_key": practice_state_key(progress),
         "number": len(progress.asked_ids),
         "total": len(catalog),
-        "phase": "question" if scenario else "complete",
-        "feedback": feedback,
+        "attempt_number": progress.attempt_number if progress.active_id else None,
+        "phase": progress.phase,
+        "feedback": last["feedback"] if last else None,
+        "attempt_id": last["id"] if last else None,
     }
 
 
-def advance_scenario(catalog: dict[str, Scenario], asked: tuple[str, ...]) -> tuple[QuizProgress, str]:
-    next_id = next((key for key in catalog if key not in asked), None)
+def advance_scenario(catalog: dict[str, Scenario], progress: QuizProgress) -> tuple[QuizProgress, str]:
+    next_id = next((key for key in catalog if key not in progress.asked_ids), None)
     if next_id is None:
-        return QuizProgress(asked, None), "You’ve completed all the scenarios. You can start a new practice round anytime."
-    return QuizProgress((*asked, next_id), next_id), f"{catalog[next_id].question} How would you respond?"
+        return replace(progress, active_id=None, scenario=None, phase="complete", last_attempt=None), (
+            "You’ve reached the end of the practice round. You can review your attempts in the summary."
+        )
+    scenario = catalog[next_id]
+    return replace(
+        progress, asked_ids=(*progress.asked_ids, next_id), active_id=next_id,
+        scenario=asdict(scenario), phase="question", attempt_number=1, last_attempt=None,
+    ), f"{scenario.question} How would you respond?"
 
 
 def explanation(summary: str, **details) -> dict:
@@ -128,6 +148,7 @@ async def tutor_events(
                 async for text in stream:
                     if "llm_first_ms" not in metrics:
                         metrics["llm_first_ms"] = round(1000 * (perf_counter() - started), 1)
+                        metrics["llm_usable_ms"] = round(1000 * (perf_counter() - metrics.get("turn_started", started)), 1)
                     yield text_event(text)
             metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
             yield explanation(
@@ -144,53 +165,79 @@ async def tutor_events(
         return
 
     quiz = progress
-    if action == "end":
-        quiz = None
+    if action == "end" and progress:
+        quiz = replace(progress, active_id=None, scenario=None, phase="ended", last_attempt=None)
         yield text_event("Practice ended. You can start a new scenario whenever you’re ready.")
-        yield {"type": "quiz", "content": {"scenario": None, "phase": "ended", "feedback": None}}
     elif action == "answer" and progress and progress.active_id:
-        scenario = catalog[progress.active_id]
-        if RUBRIC_REQUEST.fullmatch(query.strip().replace("’", "'")):
+        if progress.phase == "feedback":
+            yield text_event("Say retry to practise this objection again, or continue to move on.")
+        elif RUBRIC_REQUEST.fullmatch(query.strip().replace("’", "'")):
             yield text_event("I’ll explain the score after your answer. What would you say to this prospect?")
-            yield explanation("The scenario is still open for your answer.")
-            yield {"type": "quiz", "content": public_progress(progress, catalog)}
-            yield {"type": "outcome", "progress": progress, "route": "RAG"}
-            return
-
-        started = perf_counter()
-        yield {"type": "evaluating"}
-        assessed = await assess_answer(scenario.question, scenario.document, query, metrics)
-        metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
-        feedback = None
-        summary = f"I graded your answer to scenario {len(progress.asked_ids)} against its rubric."
-        if assessed.feedback is not None:
-            rubric = scenario.document.partition("Rubric/Key Points:")[2].strip()
+        else:
+            scenario = Scenario(**progress.scenario)
+            started = perf_counter()
+            yield {"type": "evaluating"}
+            # Use the same playbook inputs on every attempt at this scenario.
+            passages = search_playbook(scenario.question, limit=2, mode="keyword")
+            assessed = await assess_answer(scenario.id, scenario.document, query, metrics, passages=passages)
+            metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
+            raw_rubric = scenario.document.partition("Rubric/Key Points:")[2].strip()
+            levels = {item.id: item.level for item in assessed.criteria}
             feedback = {
-                "scenario_id": scenario.id, **assessed.feedback.model_dump(),
-                "rubric": [criterion for criterion in re.split(r"(?:^|\s)\d+\.\s+", rubric) if criterion],
+                **assessed.model_dump(),
+                "score": weighted_score(levels, progress.weights) if levels.keys() == progress.weights.keys() else None,
+                "rubric": [point for point in re.split(r"(?:^|\s)\d+\.\s+", raw_rubric) if point],
+                "weights": progress.weights,
+                "labels": LABELS,
+                "sources": [passage.reference() for passage in passages if passage.id == assessed.source_id],
             }
-            summary = " ".join(part for part in (
-                summary, assessed.feedback.strength.strip(), assessed.feedback.next_step.strip(),
-            ) if part)
-        quiz, prompt = advance_scenario(catalog, progress.asked_ids)
-        if quiz.active_id:
-            prompt = f"Next scenario. {prompt}"
-        yield text_event(f"{assessed.speech}\n\n{prompt}")
-        yield explanation(summary, rubric_version=scenario.version)
-        yield {"type": "quiz", "content": public_progress(quiz, catalog, feedback)}
-        yield {"type": "outcome", "progress": quiz, "route": "RAG"}
-        return
-    elif action == "retry" and progress and progress.active_id:
-        quiz = QuizProgress(progress.asked_ids, progress.active_id)
-        yield text_event(f"Let’s try the same scenario again. {catalog[quiz.active_id].question}")
-        yield {"type": "quiz", "content": public_progress(quiz, catalog)}
+            previous = progress.last_attempt
+            comparison_line = ""
+            if previous and previous["feedback"]["score"] is not None and feedback["score"] is not None:
+                comparison = compare_attempts(previous["feedback"], feedback, previous["transcript"])
+                feedback["comparison"] = comparison
+                improvement = next((item for item in comparison["criteria"] if item["improved"]), None)
+                if improvement:
+                    comparison_line = (
+                        f'Your {improvement["label"].lower()} improved. '
+                        f'{improvement["current"]["reason"]}'
+                    )
+            coaching = " ".join(filter(None, (
+                comparison_line or assessed.strength.strip(), assessed.primary_weakness, assessed.retry_instruction,
+            )))
+            coaching = getattr(assessed, "coaching_text", "") or coaching
+            if assessed.insufficient_evidence:
+                coaching = f"I didn’t hear enough to assess that response. {assessed.retry_instruction}"
+            attempt = {
+                "id": uuid4().hex, "round_id": progress.round_id, "scenario": progress.scenario,
+                "scenario_number": len(progress.asked_ids), "attempt_number": progress.attempt_number,
+                "previous_attempt_id": previous["id"] if previous else None, "transcript": query,
+                "feedback": feedback, "coaching": coaching, "graded_at": datetime.now(timezone.utc).isoformat(),
+                "grading_model": metrics.get("llm_model", GROQ_GRADER_MODEL), "grading_prompt_version": GRADING_PROMPT_VERSION,
+                "anchors": ANCHORS,
+            }
+            metrics["practice_attempt"] = progress.attempt_number
+            quiz = replace(progress, phase="feedback", last_attempt=attempt)
+            yield text_event(coaching)
+            yield explanation(assessed.primary_weakness or coaching, sources=feedback["sources"])
+            yield {"type": "quiz", "content": public_progress(quiz, catalog)}
+            yield {"type": "outcome", "progress": quiz, "route": "RAG", "attempt": attempt}
+            return
+    elif action == "retry" and progress and progress.phase == "feedback":
+        quiz = replace(progress, phase="question", attempt_number=progress.attempt_number + 1)
+        yield text_event(f"{quiz.scenario['question']} How would you respond?")
     elif action in {"start", "next"}:
-        asked = progress.asked_ids if action == "next" and progress else ()
-        quiz, prompt = advance_scenario(catalog, asked)
-        yield text_event(prompt)
-        yield {"type": "quiz", "content": public_progress(quiz, catalog)}
+        if action == "next" and progress and not progress.active_id:
+            yield text_event("Start a new practice round to continue.")
+        else:
+            if action == "start" or not progress:
+                quiz = QuizProgress((), None, uuid4().hex, configured_weights(), None)
+            quiz, prompt = advance_scenario(catalog, quiz)
+            yield text_event(prompt)
     else:
-        yield text_event("Start a practice scenario and I’ll give you feedback on your answer.")
+        yield text_event("Start practice to answer a prospect objection and get coaching.")
 
+    if quiz:
+        yield {"type": "quiz", "content": public_progress(quiz, catalog)}
     yield explanation("Practice follows the scenario list. Feedback is calculated after each answer.")
     yield {"type": "outcome", "progress": quiz, "route": "RAG"}

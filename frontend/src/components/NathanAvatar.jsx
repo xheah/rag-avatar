@@ -4,7 +4,7 @@ import riveFallbackWasm from '@rive-app/canvas-lite/rive_fallback.wasm?url';
 import portrait from '../../rive-avatar/nathan.svg?url';
 import { createNathanMotion, NATHAN_CONTROLS } from './nathanMotion';
 
-export function NathanAvatar({ sampleSpeech }) {
+export function NathanAvatar({ sampleSpeech, onRenderFailure }) {
   const canvasRef = useRef(null);
   const [ready, setReady] = useState(false);
 
@@ -12,6 +12,8 @@ export function NathanAvatar({ sampleSpeech }) {
     mouth: sampleSpeech?.(displayTime),
     reducedMotion,
   }));
+
+  const reportFailure = useEffectEvent(() => onRenderFailure?.());
 
   useEffect(() => {
     let active = true;
@@ -21,6 +23,13 @@ export function NathanAvatar({ sampleSpeech }) {
     let properties;
     let resizeObserver;
     let painted = false;
+    let failureReported = false;
+    const fail = () => {
+      if (!active || painted || failureReported) return;
+      failureReported = true;
+      reportFailure();
+    };
+    const paintTimeout = setTimeout(fail, 8000);
     let probeFrame;
     let lastProbe = -Infinity;
     const canvas = canvasRef.current;
@@ -43,6 +52,7 @@ export function NathanAvatar({ sampleSpeech }) {
         const visible = pixels[index + 3] > 16 && pixels[index] + pixels[index + 1] + pixels[index + 2] > 12;
         if (visible) {
           painted = true;
+          clearTimeout(paintTimeout);
           setReady(true);
           return;
         }
@@ -79,11 +89,12 @@ export function NathanAvatar({ sampleSpeech }) {
         autoBind: true,
         autoplay: true,
         automaticallyHandleEvents: false,
+        onLoadError: fail,
         onLoad: () => {
           if (!active) return;
           const model = rive.viewModelInstance;
           const found = Object.fromEntries(Object.keys(NATHAN_CONTROLS).map(key => [key, model?.number(key)]));
-          if (!found.mouthOpen || !found.mouthWidth || !found.eyeOpen) return;
+          if (!found.mouthOpen || !found.mouthWidth || !found.eyeOpen) { fail(); return; }
           properties = found;
           const resize = () => rive.resizeDrawingSurfaceToCanvas(Math.min(window.devicePixelRatio || 1, 2));
           resize();
@@ -117,9 +128,10 @@ export function NathanAvatar({ sampleSpeech }) {
     }
 
     let removeResizeListener;
-    loadAvatar().catch(error => console.warn('Could not load the Nathan Rive avatar.', error));
+    loadAvatar().catch(fail);
     return () => {
       active = false;
+      clearTimeout(paintTimeout);
       if (probeFrame !== undefined) cancelAnimationFrame(probeFrame);
       intersectionObserver?.disconnect();
       resizeObserver?.disconnect();

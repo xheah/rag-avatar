@@ -16,9 +16,9 @@ npm run build --prefix frontend
 
 Open http://127.0.0.1:8000. Update the React build after changing the frontend. Run `./run.sh` for development with Vite’s proxy. Run `.venv/bin/python -m src.main` for terminal practice.
 
-Set `GROQ_API_KEY` for coaching and rubric assessment. Set `CARTESIA_API_KEY` for spoken replies and `DEEPGRAM_API_KEY` for the microphone. The app starts without keys so the website, scenario selection, and local retrieval can be tested. Use `/readyz` to check which providers are configured.
+Set `GROQ_API_KEY` for coaching and rubric assessment. Set `CARTESIA_API_KEY` for spoken replies and `DEEPGRAM_API_KEY` for the microphone. The app starts without keys so the website, scenario selection, and local retrieval can be tested. Use `/readyz` to check which providers are configured. Practice shows available coaching even when the model returns incomplete scoring. A total requires all five competency levels.
 
-Choose **Practice** for scored scenarios or **Ask Nathan** for open-ended coaching. Turn on the microphone to speak or open the keyboard control to type. Subtitles sit over the avatar while you talk. Use **Transcript** to revisit the conversation, the scenario indicator for the current objection and skip action, and **View feedback** to review assessment details. A practice round ends with its recorded results.
+Choose **Practice** to start with one of ten prospect objections, or **Ask Nathan** for open-ended coaching. Turn on the microphone or use the keyboard. After each response, Nathan gives one coaching priority. Choose **Retry objection** to hear the same prompt and apply the feedback, or **Next scenario** to advance. Use **Read objection** to revisit the prompt or skip it before answering. **Review feedback** shows the five competency levels, supporting quotes, reasons, any critical errors, and comparisons with the preceding attempt. **Transcript → Practice history** opens earlier attempts. At the end of the round, open **Practice summary** to review your results.
 
 ### Try the Simli video avatar
 
@@ -26,26 +26,52 @@ Add `SIMLI_API_KEY` to the backend environment. If you use Proton Pass, add `SIM
 
 In **Call settings**, select **Photorealistic**, then choose **Start practice**. Both avatars play the original Cartesia audio in the browser. Simli receives a 16 kHz copy for lip sync, and the browser uses the muted WebRTC audio track to time the start of local playback. Select **Animated** to end the video session and switch back to Rive. Rive opens by default and returns if the video connection fails or expires. Each video session is capped at five minutes with a one-minute idle timeout and uses your Simli account quota.
 
+### Set an office background for Simli
+
+Upload [the daylight office image](frontend/src/assets/simli-daylight-office.webp) once using the same Simli account as the app. Simli's Trinity-2 renderer places it behind Nathan inside the streamed video. With Proton Pass, run the following from the project root. If your environment already has `SIMLI_API_KEY`, run the Python command directly.
+
+```sh
+pass-cli run --env-file .env.pass -- .venv/bin/python - <<'PYTHON'
+import os
+import httpx
+
+with open("frontend/src/assets/simli-daylight-office.webp", "rb") as photo:
+    response = httpx.post(
+        "https://api.simli.ai/assets/backgrounds",
+        headers={"x-simli-api-key": os.environ["SIMLI_API_KEY"]},
+        files={"image": ("simli-daylight-office.webp", photo, "image/webp")},
+        timeout=60,
+    )
+response.raise_for_status()
+print("SIMLI_BACKGROUND_ID=" + response.json()["id"])
+PYTHON
+```
+
+Add the printed line to `.env.pass` or your backend environment, restart the backend, and start a new **Photorealistic** session. An unset ID uses the face’s original background. The image ID must come from the account that owns the Simli API key. See [Simli’s background documentation](https://docs.simli.com/api-reference/trinity-2/backgrounds).
+
 ## Content and evaluation
 
 - Edit coaching guidance in [data/sales_playbook.json](data/sales_playbook.json). Keep each entry’s ID stable. The chat uses these passages and shows them in the expandable **Thinking** section.
-- Edit practice questions and numbered criteria in [data/sales_scenarios.json](data/sales_scenarios.json). Change the scenario version when revising its rubric. The original grading prompt returns a score and feedback for the current scenario. The app looks up the rubric by scenario ID and selects the next question. Coaching searches the playbook.
+- Edit the ten practice questions and their requirements in [data/sales_scenarios.json](data/sales_scenarios.json). Bump the scenario version when editing a question or changing its requirements. The active scenario is recorded when presented so a retry reuses it even after a catalog edit.
 - Run `python -m src.vectorstore.evaluate` to check the keyword search against the local smoke set. The [playbook test questions](data/playbook_eval.json) include paraphrases and queries with no relevant answer.
 - Run the semantic and hybrid comparisons in a separate embedding environment with ChromaDB 1.5.5, Sentence Transformers 5.3.0, and the local fine-tuned checkpoint. Set `EMBEDDING_MODEL_PATH` if it lives outside `models/finetuned-minilm-sales-tutor`. Use `--mode semantic` or `--mode hybrid` with the evaluator. The index identity includes the playbook and checkpoint fingerprints. Set `TUTOR_SEARCH_MODE` after evaluating a configuration locally.
-- Set `GROQ_MODEL` and `GROQ_GRADER_MODEL` to compare coaching and grading models independently. Run `python -m src.ingestion.evaluate_grades --dataset path/to/scored_answers.json` against reviewed answers. This calls Groq and uses the same grader and scoring as the app. By default it uses the synthetic examples in [data/eval_qa_dataset.json](data/eval_qa_dataset.json). A human-scored set uses the same `scenario_id`, `rep_answer_query`, and `expected_score` fields. The notebook environment is documented by `requirements.txt`.
+- Set `GROQ_MODEL` and `GROQ_GRADER_MODEL` independently. The app sends the current transcript, scenario, shared behavioural anchors, and relevant playbook excerpts to the grader in one JSON-mode request. The backend checks every criterion and transcript quotation, calculates the total, and compares attempts after grading. The [Groq model documentation](https://console.groq.com/docs/model/openai/gpt-oss-120b) describes JSON Object Mode support.
+- The default competency weights are 15 acknowledgement, 25 diagnosis, 30 relevant and accurate response, 15 communication quality, and 15 appropriate next step. Override them through `TUTOR_COMPETENCY_WEIGHTS` as a JSON object with all five IDs from [src/rubric.py](src/rubric.py) and positive integer values. Weights are normalised and fixed per round. Change the rubric or prompt version when materially changing the grading criteria or instructions.
+- Run `.venv/bin/python -m src.ingestion.evaluate_grades` for the [30 synthetic regression examples](data/eval_qa_dataset.json). It calls live Groq and compares with the original synthetic labels. Human calibration uses a separate workflow. See [Guided Practice operations](docs/guided-practice.md) for the database schema, consented exports, human grading, and latency and cost reports.
 
 ## Streaming and deployment
 
 - Run the built site and API on one HTTPS origin. Preserve the streaming response headers at the reverse proxy and configure a request body limit. The backend serves only the published browser assets, with Rive and microphone processing loaded on demand.
-- Set `TUTOR_ENV=production` and a random `TUTOR_SESSION_SECRET` of at least 32 characters on an HTTPS host. The app issues signed guest cookies and enforces per-address quotas. Run one API worker for the in-memory session store. Sessions expire after an hour of inactivity and **Clear chat** deletes the active transcript and practice state.
+- Set `TUTOR_ENV=production` and a random `TUTOR_SESSION_SECRET` of at least 32 characters on an HTTPS host. The app issues signed guest cookies and enforces per-address quotas. Run one API worker to keep in-flight cancellation and Ask Nathan history local to the same process. Practice attempts persist in SQLite. **Clear chat** deletes the current browser session’s practice records and clears its active transcript.
 - Configure `WEBRTC_STUN_URL` and, if needed, backend `WEBRTC_TURN_URL`, `WEBRTC_TURN_USERNAME`, and `WEBRTC_TURN_PASSWORD` for deployment outside the local network. Test the microphone from the networks and browsers your reps use.
 - Tune `STT_ENDPOINT_MS`, `TUTOR_AUDIO_SAMPLE_RATE`, and `TUTOR_AUDIO_ENCODING` from timed voice trials. The default is a 500 ms endpoint, 44.1 kHz audio, and 32-bit PCM. The browser also supports 16-bit PCM.
-- Correlate the structured server and browser timing records by trace ID. They record model, retrieval, text delivery, speech connection, first PCM, scheduled audible output, underruns, and the outcome when available.
+- Capture the structured server and browser logs to compare speech completion to browser audio output, track interruption timing, and estimate provider costs. The log records share a server trace ID or client turn ID.
 
 ## Verify
 
 ```sh
 .venv/bin/python -m pip install -r requirements-test.txt
+npm run lint --prefix frontend
 npm test --prefix frontend
 npm run build --prefix frontend
 .venv/bin/python -m src.vectorstore.evaluate

@@ -1,7 +1,9 @@
 import asyncio
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from time import monotonic
+
+from src import practice_store
 
 SESSION_TTL = 60 * 60
 MAX_SESSIONS = 512
@@ -12,12 +14,18 @@ MAX_REPLAYS = 12
 class QuizProgress:
     asked_ids: tuple[str, ...]
     active_id: str | None
+    round_id: str
+    weights: dict[str, int]
+    scenario: dict | None
+    phase: str = "question"
+    attempt_number: int = 1
+    last_attempt: dict | None = None
 
 
 @dataclass
 class Session:
     history: deque = field(default_factory=lambda: deque(maxlen=12))
-    quiz: QuizProgress | None = None
+    active_turn_id: str | None = None
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     replays: OrderedDict = field(default_factory=OrderedDict)
     last_used: float = field(default_factory=monotonic)
@@ -57,8 +65,12 @@ class StateManager:
         if entry:
             entry.cancel.set()
 
+    def practice_snapshot(self, session_id: str):
+        revision, progress = practice_store.snapshot(session_id)
+        return revision, QuizProgress(**progress) if progress else None
+
     def get_quiz_progress(self, session_id: str) -> QuizProgress | None:
-        return self._touch(session_id).quiz
+        return self.practice_snapshot(session_id)[1]
 
     def get_replay(self, session_id: str, turn_id: str | None):
         return self._touch(session_id).replays.get(turn_id)
@@ -66,17 +78,29 @@ class StateManager:
     def get_cancel_event(self, session_id: str) -> asyncio.Event:
         return self._touch(session_id).cancel
 
-    def start_turn(self, session_id: str) -> asyncio.Event:
+    def interrupt_turn(self, session_id: str, turn_id: str | None):
+        entry = self._touch(session_id)
+        if turn_id is None or turn_id == entry.active_turn_id:
+            entry.cancel.set()
+
+    def start_turn(self, session_id: str, turn_id: str | None = None) -> asyncio.Event:
         entry = self._touch(session_id)
         entry.cancel.set()
         entry.cancel = asyncio.Event()
+        entry.active_turn_id = turn_id
         return entry.cancel
 
-    def commit_turn(self, session_id, cancel, turn_id, action, query, progress, result) -> bool:
+    def commit_turn(
+        self, session_id, cancel, turn_id, action, query, progress, result, *,
+        expected_revision, previous_progress, attempt,
+    ) -> bool:
         entry = self._sessions.get(session_id)
         if not entry or entry.cancel is not cancel or cancel.is_set():
             return False
-        entry.quiz = progress
+        if progress != previous_progress and not practice_store.save(
+            session_id, expected_revision, asdict(progress), attempt, turn_id, (action, query, result),
+        ):
+            return False
         if query and action in ("auto", "ask", "answer"):
             entry.history.extend((
                 {"role": "user", "content": query[:1500]},

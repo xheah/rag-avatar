@@ -5,6 +5,8 @@ const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
 const sendButton = document.getElementById('send-btn');
 const startQuiz = document.getElementById('start-quiz');
+const retryQuiz = document.getElementById('retry-quiz');
+const continueQuiz = document.getElementById('continue-quiz');
 const status = document.getElementById('status');
 const chatError = document.getElementById('chat-error');
 const themeButton = document.getElementById('toggle-theme');
@@ -61,7 +63,7 @@ async function sendMessage(text) {
   busy = true;
   chatInput.value = '';
   chatInput.focus({ preventScroll: true });
-  startQuiz.hidden = true;
+  for (const button of [startQuiz, retryQuiz, continueQuiz]) button.disabled = true;
   chatError.hidden = true;
   updateSendButton();
   appendMessage('You', text);
@@ -81,6 +83,11 @@ async function sendMessage(text) {
     const data = await response.json();
     if (data.error || !data.response?.trim()) throw new Error('No tutor reply');
     appendMessage('Tutor', data.response, data.explanation);
+    if (data.quiz) {
+      startQuiz.hidden = ['question', 'feedback'].includes(data.quiz.phase);
+      retryQuiz.hidden = data.quiz.phase !== 'feedback';
+      continueQuiz.hidden = data.quiz.phase !== 'feedback';
+    }
   } catch {
     chatError.hidden = false;
     chatError.textContent = controller.signal.aborted
@@ -89,6 +96,7 @@ async function sendMessage(text) {
   } finally {
     clearTimeout(timeout);
     busy = false;
+    for (const button of [startQuiz, retryQuiz, continueQuiz]) button.disabled = false;
     status.textContent = 'Ready';
     status.dataset.state = 'idle';
     updateSendButton();
@@ -107,3 +115,5 @@ chatInput.addEventListener('keydown', event => {
   }
 });
 startQuiz.addEventListener('click', () => { void sendMessage('Start quiz'); });
+retryQuiz.addEventListener('click', () => { void sendMessage('Retry'); });
+continueQuiz.addEventListener('click', () => { void sendMessage('Continue'); });

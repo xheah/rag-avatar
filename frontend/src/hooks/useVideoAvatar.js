@@ -33,7 +33,7 @@ function release(session) {
   void session.client?.stop().catch(() => {});
 }
 
-export function useVideoAvatar() {
+export function useVideoAvatar(reportEvent) {
   const current = useRef(null);
   const video = useRef(null);
   const audio = useRef(null);
@@ -45,23 +45,31 @@ export function useVideoAvatar() {
     if (current.current !== session) return;
     current.current = null;
     release(session);
+    if (session.connectedAt !== undefined) {
+      reportEvent('simli_session', 'simli', { duration_ms: performance.now() - session.connectedAt });
+    }
+    if (message) reportEvent('avatar_failure', 'simli', { fallback: 'rive' });
     setMode('rive');
     setNotice(message);
     setNeedsPlay(false);
     session.onLost?.();
-  }, []);
+  }, [reportEvent]);
 
-  useEffect(() => () => {
-    const session = current.current;
-    current.current = null;
-    if (session) release(session);
-  }, []);
+  useEffect(() => {
+    const onPageHide = () => { if (current.current) close(current.current); };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      onPageHide();
+    };
+  }, [close]);
 
   const showVideo = session => {
     if (current.current !== session || session.ready || !session.started) return;
     if (session.video.srcObject && session.video.paused) return;
     clearTimeout(session.timeout);
     session.ready = true;
+    session.connectedAt = performance.now();
     setNeedsPlay(false);
     setNotice('');
     setMode('video');

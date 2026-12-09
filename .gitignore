@@ -216,3 +216,6 @@ models/
 /data/report.md
 .antigravity
 avatar_rag_db/
+# Sales Tutor learner data and local evaluation artifacts
+/data/practice.sqlite3*
+/data/human-eval/

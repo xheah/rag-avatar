@@ -61,7 +61,7 @@ export function CallStage({
   avatar, mode, videoStage, status, statusLabel, voiceActive, micReady, micAvailable, speechActive, voiceError, onMic,
   spokenReplies, onSound, captions, onCaptions, readCaption, onSpokenCaption, transcript, line, onAvatar, videoNotice,
   needsPlay, onPlay, busy, replyState, onStop, practicing, asking, onStart, onEnd,
-  keyboardOpen, keyboardControl, onKeyboard, composer, context, themeLabel, onTheme, onClear, feedback, onRetry,
+  keyboardOpen, keyboardControl, onKeyboard, composer, context, practiceActions, themeLabel, onTheme, onClear, feedback, onRetry,
 }) {
   const settings = useRef(null);
   useEffect(() => {
@@ -103,7 +103,9 @@ export function CallStage({
           {voiceError && <p role="alert">{voiceError}</p>}
           {videoNotice && <p aria-live="polite">{videoNotice}</p>}
           {feedback && <p role={feedback.error ? 'alert' : undefined} aria-live={feedback.error ? undefined : 'polite'}>{feedback.message}</p>}
-          {feedback?.retry && <button type="button" className="button" disabled={busy} onClick={onRetry}>Retry reply</button>}
+          {feedback?.retry && <button type="button" className="button" disabled={busy} onClick={onRetry}>
+            Retry reply
+          </button>}
           {needsPlay && <button type="button" className="button" onClick={onPlay}>Play video</button>}
         </div>
 
@@ -111,6 +113,7 @@ export function CallStage({
           active={replyState === 'speaking'} readCaption={readCaption} onSpokenCaption={onSpokenCaption} transcript={transcript} line={line} />}
         {keyboardOpen && <Composer {...composer} asking={asking} busy={busy} onClose={closeKeyboard} />}
 
+        {practiceActions}
         <div className="call-controls" role="group" aria-label="Conversation controls">
           <div className="mic-group">
             <IconButton label={micLabel} className="mic-control" aria-pressed={voiceActive} disabled={!micAvailable}

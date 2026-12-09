@@ -1,30 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLines, ChevronDown, List, ScrollText } from 'lucide-react';
+import { AudioLines, List, ScrollText } from 'lucide-react';
 import officeBackdrop from './assets/sales-office.webp?inline';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
-import { CallStage, IconButton } from './components/CallStage';
+import { CallStage } from './components/CallStage';
 import { ConversationDrawer } from './components/ConversationDrawer';
 import { appendPhonemeCues, audioTimeAt, captionAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
 import { createSimliPcm, simliLeadIn, watchSimliOnset } from './components/simliAudio';
 import { readSimliStage } from './components/simliStage';
 import { useVideoAvatar } from './hooks/useVideoAvatar';
+import { sendTelemetry, watchOutput } from './telemetry';
 import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
 const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
 const CAPTIONS_KEY = 'sales-tutor-captions';
+const SESSION_KEY = 'sales-tutor-practice-session';
+const newId = () => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-');
+const restoredMessage = attempt => ({
+  key: attempt.id, assessment: attempt.feedback, assessmentNumber: attempt.scenario_number,
+  attemptNumber: attempt.attempt_number, roundId: attempt.round_id, transcript: attempt.transcript,
+});
 
 function reportTurn(turn) {
-  if (!turn.traceId || !navigator.sendBeacon) return;
   const end = performance.now() - turn.startedAt;
-  const data = {
-    trace_id: turn.traceId, input: turn.input, end_ms: end, first_text_ms: turn.firstTextMs,
-    first_audio_ms: turn.firstAudioMs <= end ? turn.firstAudioMs : undefined,
-    speech_final_ms: turn.speechFinalMs, buffer_underruns: turn.underruns,
-  };
-  navigator.sendBeacon('/api/telemetry', new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const offsets = turn.voiceTiming ?? {};
+  const beforeRequest = at => at === undefined ? undefined : Math.max(0, turn.startedAt - at);
+  sendTelemetry(turn.sessionId, {
+    event: 'browser_turn', trace_id: turn.traceId, client_turn_id: turn.clientId, input: turn.input,
+    avatar: turn.avatar, end_ms: end, first_text_ms: turn.firstTextMs, first_audio_ms: turn.firstAudioMs,
+    speech_final_ms: offsets.speechEnd == null ? undefined : Math.max(0, offsets.transcriptFinal - offsets.speechEnd),
+    speech_onset_before_request_ms: beforeRequest(offsets.speechOnset),
+    speech_end_before_request_ms: beforeRequest(offsets.speechEnd),
+    transcript_final_before_request_ms: beforeRequest(offsets.transcriptFinal),
+    end_of_turn_before_request_ms: beforeRequest(offsets.endOfTurn),
+    interrupted_ms: turn.interruptedMs, output_ceased_ms: turn.outputCeasedMs,
+    buffer_underruns: turn.underruns,
+  });
 }
+
+const BACKCHANNEL = /^(?:m+h+m+|m+hmm|uh[- ]huh|mm[- ]hmm|yeah|yes|right|okay|ok|sure|got it)[.!?]*$/i;
 
 function decodeAudio(data) {
   return Uint8Array.from(atob(data), character => character.charCodeAt(0));
@@ -60,7 +75,7 @@ const STATUS = {
   speaking: 'Nathan speaking',
   evaluating: 'Evaluating response',
   detected: 'You’re speaking',
-  feedback: 'Feedback available',
+  feedback: 'Feedback ready',
   complete: 'Practice complete',
   ended: 'Practice ended',
   error: 'Connection issue',
@@ -70,6 +85,7 @@ const STATUS = {
 function closeVoiceConnection(connection) {
   if (!connection) return;
   clearTimeout(connection.timeout);
+  clearTimeout(connection.finalTimer);
   connection.controller.abort();
   connection.pc?.close();
   connection.stream?.getTracks().forEach(track => track.stop());
@@ -79,6 +95,7 @@ function closeVoiceConnection(connection) {
 function stopReplyAudio(turn) {
   clearTimeout(turn.playbackTimer);
   turn.stopVideoClock?.();
+  turn.stopOnsetClock?.();
   turn.pendingAudio.length = 0;
   const video = turn.video;
   if (video) {
@@ -101,7 +118,9 @@ function stopReplyAudio(turn) {
 }
 
 function App() {
-  const [sessionId] = useState(() => crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
+  const [previousSession] = useState(() => localStorage.getItem(SESSION_KEY));
+  const [sessionId] = useState(() => previousSession || newId());
+  const [storedAttempts, setStoredAttempts] = useState([]);
   const [messages, setMessages] = useState([]);
   const [theme, setTheme] = useState(readTheme);
   const [inputValue, setInputValue] = useState('');
@@ -117,35 +136,74 @@ function App() {
   const [drawer, setDrawer] = useState(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [line, setLine] = useState(null);
-  const [roundStart, setRoundStart] = useState(0);
-  const [recentScore, setRecentScore] = useState(null);
   const [captions, setCaptions] = useState(() => localStorage.getItem(CAPTIONS_KEY) !== 'off');
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
   const [videoStage, setVideoStage] = useState(null);
-  const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo } = useVideoAvatar();
+  const reportEvent = useCallback((event, provider, details) => {
+    sendTelemetry(sessionId, { event, provider, ...details });
+  }, [sessionId]);
+  const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo } = useVideoAvatar(reportEvent);
 
   const audioContextRef = useRef(null);
   const voiceRef = useRef(null);
   const activeReply = useRef(null);
   const nextTurnId = useRef(0);
+  const restoreVersion = useRef(0);
+  const practiceState = useRef(null);
   const clearPending = useRef(false);
   const chatLog = useRef(null);
   const keyboardControl = useRef(null);
+  const retryObjectionControl = useRef(null);
   const captionHandoff = useRef(null);
   const composerInput = useRef(null);
-  const followChat = useRef(true);
+  const followChat = useRef(false);
   const askRef = useRef(false);
   const spokenRef = useRef(spokenReplies);
 
   const voiceActive = voiceState !== 'idle';
-  const practicing = quiz?.phase === 'question';
+  const practicing = ['question', 'feedback'].includes(quiz?.phase);
   const finishedPractice = quiz?.phase === 'complete' || quiz?.phase === 'ended';
-  const assessments = messages.filter(message => message.assessment && message.turnId >= roundStart);
+  const reviewed = [...new Map([
+    ...storedAttempts.map(attempt => [attempt.key, attempt]),
+    ...messages.filter(message => message.assessment).map(message => [message.attemptId ?? message.key, message]),
+  ]).values()];
+  const assessments = reviewed.filter(message => message.roundId === quiz?.round_id);
   const assessed = assessments.at(-1);
   const idleStatus = quiz?.phase === 'complete' || quiz?.phase === 'ended' ? quiz.phase
     : quiz?.feedback && !asking ? 'feedback' : 'idle';
   const status = replyState !== 'idle' ? replyState : mode === 'connecting' ? 'video'
-    : speechActive ? 'detected' : voiceActive ? voiceState : voiceError || chatFeedback?.error ? 'error' : idleStatus;
+    : speechActive ? 'detected'
+    : voiceActive ? voiceState : voiceError || chatFeedback?.error ? 'error' : idleStatus;
+  let statusLabel = STATUS[status];
+  if (!asking && practicing) {
+    if (status === 'speaking') statusLabel = quiz.phase === 'feedback' ? 'Nathan is coaching' : 'Prospect speaking';
+    if (status === 'idle' && quiz.phase === 'question') statusLabel = 'Your turn';
+  }
+
+  const restorePractice = useCallback(async signal => {
+    const version = restoreVersion.current;
+    try {
+      const response = await fetch(`/api/practice/${sessionId}`, { signal });
+      if (!response.ok) return;
+      const saved = await response.json();
+      if (signal?.aborted || version !== restoreVersion.current || activeReply.current || clearPending.current) return;
+      practiceState.current = saved.quiz?.state_key ?? null;
+      setQuiz(saved.quiz);
+      setStoredAttempts(saved.attempts.map(restoredMessage));
+      const restoredLine = saved.quiz?.phase === 'question' ? saved.quiz.scenario
+        : saved.attempts.find(attempt => attempt.id === saved.quiz?.attempt_id)?.coaching;
+      if (restoredLine) setLine({ speaker: 'Nathan', text: restoredLine });
+    } catch {
+      // The browser keeps any already loaded conversation if restoration is unavailable.
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!previousSession) return;
+    const controller = new AbortController();
+    void restorePractice(controller.signal);
+    return () => controller.abort();
+  }, [previousSession, restorePractice]);
 
   useEffect(() => { applyTheme(theme); }, [theme]);
 
@@ -154,12 +212,6 @@ function App() {
     const timer = setTimeout(() => setLine(current => current === line ? null : current), 4500);
     return () => clearTimeout(timer);
   }, [line]);
-
-  useEffect(() => {
-    if (!recentScore) return;
-    const timer = setTimeout(() => setRecentScore(null), 6500);
-    return () => clearTimeout(timer);
-  }, [recentScore]);
 
   const toggleTheme = () => {
     const next = otherTheme(theme);
@@ -190,6 +242,7 @@ function App() {
   const finishReply = useCallback(turn => {
     if (activeReply.current !== turn) return;
     clearTimeout(turn.playbackTimer);
+    turn.stopOnsetClock?.();
     cancelAnimationFrame(turn.textFrame);
     if (turn.video) turn.video.onLost = null;
     activeReply.current = null;
@@ -201,8 +254,7 @@ function App() {
       if (delay > 0) captionHandoff.current = setTimeout(() => setLine(fallback), delay);
       else setLine(fallback);
     }
-    if (turn.summary && !clearPending.current) setDrawer(current => current ?? 'summary');
-    reportTurn(turn);
+    if (!turn.waitForCessation) reportTurn(turn);
   }, []);
 
   const finishPlayback = useCallback(turn => {
@@ -237,11 +289,26 @@ function App() {
     const turn = activeReply.current;
     if (!turn) return;
     turn.canceled = true;
+    const interrupted = performance.now();
+    turn.interruptedMs = interrupted - turn.startedAt;
+    const cutoff = turn.audio?.currentTime;
+    const hadAudibleOutput = turn.firstAudioMs !== undefined && turn.sources.size > 0
+      && audioTimeAt(turn.audio, interrupted) < turn.audioEnd;
     turn.controller.abort();
     stopReplyAudio(turn);
+    clearTimeout(captionHandoff.current);
+    setLine(null);
+    if (hadAudibleOutput) {
+      turn.waitForCessation = true;
+      watchOutput(turn.audio, Math.min(cutoff, turn.audioEnd), when => {
+        if (when !== undefined) turn.outputCeasedMs = when - turn.startedAt;
+        reportTurn(turn);
+      }, 500);
+    }
     finishReply(turn);
+    if (turn.practice && !turn.quizReceived) void restorePractice();
     if (!quiet && !turn.streamFinished) setChatFeedback({ message: 'Reply canceled.' });
-  }, [finishReply]);
+  }, [finishReply, restorePractice]);
 
   const sendReply = useCallback(async (text, options = {}) => {
     if (!text.trim() || activeReply.current || clearPending.current) return;
@@ -250,16 +317,21 @@ function App() {
     const audio = speak ? prepareAudio() : null;
     const videoSession = audio && videoAvatar.current?.ready ? videoAvatar.current : null;
     const id = options.id ?? ++nextTurnId.current;
-    const clientId = options.clientId ?? `${sessionId}-${id}`;
+    const clientId = options.clientId ?? newId();
+    const expectedPractice = options.id ? options.expectedPractice
+      : action === 'start' || action === 'ask' ? undefined : practiceState.current;
+    restoreVersion.current++;
+    if (action === 'start') localStorage.setItem(SESSION_KEY, sessionId);
     const turn = {
-      id,
+      id, sessionId, clientId, avatar: videoSession ? 'simli' : 'rive',
       controller: new AbortController(),
       audio,
       video: videoSession,
       pendingAudio: [],
       input: options.input ?? 'text',
       startedAt: performance.now(),
-      speechFinalMs: options.speechFinalMs,
+      voiceTiming: options.voiceTiming,
+      practice: Boolean(expectedPractice) || !['ask', 'auto'].includes(action),
       underruns: 0,
       audioEnd: 0,
       mediaDuration: 0,
@@ -281,12 +353,12 @@ function App() {
       const start = turn.audioEnd > now ? turn.audioEnd : now + preroll;
       if (turn.audioChunks.length && turn.audioEnd < now) turn.underruns++;
       const chunk = createSpeechChunk(start, turn.mediaDuration, samples, rate);
-      if (turn.firstAudioMs === undefined) {
+      if (!turn.stopOnsetClock) {
         const firstVoice = chunk.levels.findIndex(level => level > 0.014);
         if (firstVoice >= 0) {
-          const at = performance.now();
-          turn.firstAudioMs = at - turn.startedAt
-            + Math.max(0, start + firstVoice * chunk.step - audioTimeAt(turn.audio, at)) * 1000;
+          turn.stopOnsetClock = watchOutput(turn.audio, start + firstVoice * chunk.step, at => {
+            if (at !== undefined && activeReply.current === turn) turn.firstAudioMs = at - turn.startedAt;
+          });
         }
       }
       source.onended = () => {
@@ -324,7 +396,6 @@ function App() {
         startVideoAudio();
       };
     }
-    followChat.current = true;
     clearTimeout(captionHandoff.current);
     setLine(turn.input === 'control' ? null : { speaker: 'You', text });
     setChatFeedback(null);
@@ -348,6 +419,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text, session_id: sessionId, turn_id: clientId, action, speak,
+          expected_practice: expectedPractice,
         }),
         signal: turn.controller.signal,
       });
@@ -389,9 +461,12 @@ function App() {
           if (!payload || typeof payload !== 'object') continue;
           if (payload.trace_id) turn.traceId = payload.trace_id;
           if (payload.type === 'error') {
-            throw new Error(payload.message || 'The tutor couldn’t reply. Please try again.');
+            const error = new Error(payload.message || 'The tutor couldn’t reply. Please try again.');
+            error.tutorCode = payload.code;
+            throw error;
           }
           if (payload.type === 'evaluating') {
+            turn.practice = true;
             setReplyState('evaluating');
           } else if (payload.type === 'chunk' && typeof payload.content === 'string') {
             raw += payload.content;
@@ -410,19 +485,16 @@ function App() {
             updateReply(turn, { explanation: payload.content });
           } else if (payload.type === 'quiz' && payload.content) {
             const nextQuiz = payload.content;
+            turn.quizReceived = true;
+            practiceState.current = nextQuiz.state_key ?? null;
+            if (nextQuiz.round_id) localStorage.setItem(SESSION_KEY, sessionId);
             setQuiz(nextQuiz);
-            if (nextQuiz.feedback) {
-              updateReply(turn, { assessment: nextQuiz.feedback, assessmentNumber: nextQuiz.number - Number(nextQuiz.phase === 'question') });
-              setRecentScore({ score: nextQuiz.feedback.score });
-            }
-            turn.summary = nextQuiz.phase === 'complete' || nextQuiz.phase === 'ended';
-            if (nextQuiz.phase === 'question') {
-              if (nextQuiz.number === 1) {
-                setRoundStart(turn.id);
-                setRecentScore(null);
-              }
-              askRef.current = false;
-              setAsking(false);
+            if (nextQuiz.feedback && nextQuiz.phase === 'feedback') {
+              updateReply(turn, {
+                assessment: nextQuiz.feedback, assessmentNumber: nextQuiz.number,
+                attemptNumber: nextQuiz.attempt_number, roundId: nextQuiz.round_id, transcript: text,
+                attemptId: nextQuiz.attempt_id,
+              });
             }
           } else if (payload.type === 'audio_unavailable') {
             turn.audioUnavailable = true;
@@ -453,6 +525,7 @@ function App() {
               }
               if (!waitForVideo) playAudio(samples, rate, turn.video ? 0 : SPEECH_PREROLL_SECONDS);
             } catch (error) {
+              reportEvent('transport_failure', 'browser', { fallback: 'text' });
               console.error('Audio playback error', error);
             }
           } else if (payload.type === 'phoneme_timestamps' && turn.audio) {
@@ -499,20 +572,23 @@ function App() {
       if (activeReply.current !== turn) return;
       setChatFeedback({
         error: true,
+        code: error.tutorCode,
         message: turn.controller.signal.aborted
           ? 'The tutor took too long to reply. Please try again.'
           : error.message,
-        retry: { text, action, id, clientId, input: options.input },
+        retry: error.tutorCode === 'practice_conflict' ? null : { text, action, id, clientId, expectedPractice, input: options.input },
       });
+      if (!error.tutorCode) reportEvent('transport_failure', 'browser', { fallback: 'text' });
       turn.controller.abort();
       stopReplyAudio(turn);
       finishReply(turn);
+      if (turn.practice && !turn.quizReceived) void restorePractice();
     } finally {
       clearTimeout(idleTimeout);
       // Release the response after the terminal SSE event or a canceled turn.
       await reader?.cancel?.().catch(() => {});
     }
-  }, [cancelReply, finishPlayback, finishReply, prepareAudio, sessionId, updateReply, videoAvatar]);
+  }, [cancelReply, finishPlayback, finishReply, prepareAudio, reportEvent, restorePractice, sessionId, updateReply, videoAvatar]);
 
   const submitText = event => {
     event.preventDefault();
@@ -547,7 +623,10 @@ function App() {
     voiceRef.current = connection;
     const isCurrent = () => voiceRef.current === connection;
     const connectionError = () => {
-      if (isCurrent()) stopVoiceMode('Voice connection unavailable. Try turning the microphone on again.');
+      if (isCurrent()) {
+        reportEvent('voice_failure', 'deepgram', { fallback: 'text' });
+        stopVoiceMode('Voice connection unavailable. Try turning the microphone on again.');
+      }
     };
 
     try {
@@ -566,6 +645,31 @@ function App() {
         clearTimeout(connection.timeout);
         setVoiceState('listening');
       };
+      const submitWhenQuiet = () => {
+        clearTimeout(connection.finalTimer);
+        if (connection.transcriptFinal === undefined || connection.speaking) return;
+        connection.finalTimer = setTimeout(() => {
+          if (!isCurrent() || clearPending.current) return;
+          const finalText = connection.transcript;
+          const voiceTiming = {
+            speechOnset: connection.onsetAt, speechEnd: connection.endAt,
+            transcriptFinal: connection.transcriptFinal, endOfTurn: performance.now(),
+          };
+          const backchannel = connection.overlapped && BACKCHANNEL.test(finalText);
+          Object.assign(connection, {
+            transcript: '', transcriptFinal: undefined, onsetAt: undefined, endAt: undefined,
+            overlapped: false, interim: '',
+          });
+          setSpeechActive(false);
+          setTranscript('');
+          setVoiceState('listening');
+          if (backchannel) reportEvent('backchannel', 'deepgram');
+          else if (finalText) {
+            cancelReply({ quiet: true });
+            void sendReply(finalText, { input: 'voice', voiceTiming });
+          }
+        }, 240);
+      };
       channel.onmessage = event => {
         if (!isCurrent() || clearPending.current) return;
         let result;
@@ -577,23 +681,18 @@ function App() {
         if (result.type !== 'Results') return;
         const text = result.channel?.alternatives?.[0]?.transcript?.trim();
         if (text) {
+          clearTimeout(connection.finalTimer);
+          connection.transcriptFinal = undefined;
+          connection.interim = text;
+          connection.overlapped ||= Boolean(activeReply.current);
           const preview = [connection.transcript, text].filter(Boolean).join(' ');
-          if (result.is_final) connection.transcript = preview;
+          if (result.is_final || result.speech_final) connection.transcript = preview;
           setVoiceState('transcribing');
           setTranscript(preview);
         }
         if (result.speech_final) {
-          setSpeechActive(false);
-          const finalText = connection.transcript || text;
-          const speechFinalMs = connection.endAt === undefined ? undefined : performance.now() - connection.endAt;
-          connection.transcript = '';
-          connection.endAt = undefined;
-          setTranscript('');
-          setVoiceState('listening');
-          if (finalText) {
-            cancelReply({ quiet: true });
-            void sendReply(finalText, { input: 'voice', speechFinalMs });
-          }
+          connection.transcriptFinal = performance.now();
+          submitWhenQuiet();
         }
       };
 
@@ -615,7 +714,7 @@ function App() {
         const response = await fetch('/api/offer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }),
+          body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, session_id: sessionId }),
           signal: connection.controller.signal,
         });
         if (!response.ok) throw new Error('Voice connection failed');
@@ -638,24 +737,40 @@ function App() {
           negativeSpeechThreshold: 0.3,
           // Re-arm before transcription finalizes so the next turn can be interrupted too.
           redemptionMs: 320,
+          minSpeechMs: 256,
           onSpeechStart: () => {
             if (!isCurrent() || channel.readyState !== 'open') return;
+            clearTimeout(connection.finalTimer);
+            connection.speaking = true;
+            connection.onsetAt ??= performance.now();
+            connection.overlapped ||= Boolean(activeReply.current);
             connection.endAt = undefined;
-            cancelReply({ quiet: true });
             setSpeechActive(true);
             setVoiceState('transcribing');
           },
+          onSpeechRealStart: () => {
+            if (!isCurrent() || channel.readyState !== 'open') return;
+            if (!connection.interim || !BACKCHANNEL.test(connection.interim)) cancelReply({ quiet: true });
+          },
           onSpeechEnd: () => {
             if (!isCurrent()) return;
+            connection.speaking = false;
             connection.endAt = performance.now();
             setSpeechActive(false);
+            submitWhenQuiet();
           },
           onVADMisfire: () => {
-            if (isCurrent()) setSpeechActive(false);
-            if (isCurrent() && !connection.transcript) {
+            if (!isCurrent()) return;
+            connection.speaking = false;
+            setSpeechActive(false);
+            if (!connection.transcript) {
+              connection.onsetAt = undefined;
+              connection.overlapped = false;
               setVoiceState('listening');
               setTranscript('');
             }
+            reportEvent('vad_misfire', 'vad');
+            submitWhenQuiet();
           },
         });
         if (!isCurrent()) {
@@ -666,7 +781,10 @@ function App() {
         await vad.start();
       };
       await Promise.all([connect(), startInterruptionDetector().catch(() => {
-        if (isCurrent()) setVoiceError('Automatic interruption is unavailable. Use Stop reply while Nathan speaks.');
+        if (isCurrent()) {
+          reportEvent('voice_failure', 'vad', { fallback: 'manual_stop' });
+          setVoiceError('Automatic interruption is unavailable. Use Stop reply while Nathan speaks.');
+        }
       })]);
     } catch (error) {
       if (!isCurrent()) return;
@@ -714,14 +832,17 @@ function App() {
   const handleClear = async () => {
     if (clearPending.current) return;
     clearPending.current = true;
+    restoreVersion.current++;
     setClearing(true);
     cancelReply();
     setChatFeedback(null);
     clearTimeout(captionHandoff.current);
     setLine(null);
-    setRecentScore(null);
     setDrawer(null);
-    if (voiceRef.current) voiceRef.current.transcript = '';
+    if (voiceRef.current) {
+      clearTimeout(voiceRef.current.finalTimer);
+      Object.assign(voiceRef.current, { transcript: '', transcriptFinal: undefined, interim: '' });
+    }
     setSpeechActive(false);
     setTranscript('');
     setVoiceState(state => state === 'transcribing' ? 'listening' : state);
@@ -733,6 +854,9 @@ function App() {
       });
       if (!response.ok) throw new Error('Clear failed');
       setMessages([]);
+      setStoredAttempts([]);
+      localStorage.removeItem(SESSION_KEY);
+      practiceState.current = null;
       setQuiz(null);
       setAsking(false);
       askRef.current = false;
@@ -775,7 +899,13 @@ function App() {
     localStorage.setItem(CAPTIONS_KEY, next ? 'on' : 'off');
   };
   const isBusy = clearing || replyState !== 'idle';
+  const reviewingAttempt = !asking && quiz?.phase === 'feedback';
 
+  useEffect(() => {
+    if (reviewingAttempt && !isBusy && document.activeElement === keyboardControl.current) {
+      retryObjectionControl.current?.focus({ preventScroll: true });
+    }
+  }, [reviewingAttempt, isBusy]);
 
   const avatar = (
     <div className="stage-media" aria-hidden="true">
@@ -784,7 +914,8 @@ function App() {
         <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
           onLoadedMetadata={() => void playVideo()}
           onLoadedData={({ currentTarget }) => setVideoStage(readSimliStage(currentTarget))} />
-        {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech} />}
+        {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech}
+          onRenderFailure={() => reportEvent('avatar_failure', 'rive', { fallback: 'static_avatar' })} />}
         <audio ref={audio} autoPlay muted onVolumeChange={({ currentTarget }) => {
           if (!currentTarget.muted) currentTarget.muted = true;
           if (currentTarget.volume !== 0) currentTarget.volume = 0;
@@ -805,13 +936,13 @@ function App() {
           <button className="mode-option" type="button" aria-pressed={asking} onClick={() => selectMode(true)}>Ask Nathan</button>
         </div>
         <button className="button transcript-control" type="button" aria-label="Open transcript"
-          aria-haspopup="dialog" title="Open transcript" onClick={() => setDrawer('transcript')}>
+          aria-haspopup="dialog" title="Open transcript" onClick={() => { followChat.current = false; setDrawer('transcript'); }}>
           <List size={18} aria-hidden="true" /><span>Transcript</span>
         </button>
       </header>
 
       <main className="session-body">
-        <CallStage avatar={avatar} mode={mode} videoStage={videoStage} status={status} statusLabel={STATUS[status]}
+        <CallStage avatar={avatar} mode={mode} videoStage={videoStage} status={status} statusLabel={statusLabel}
           voiceActive={voiceActive} micReady={voiceActive && voiceState !== 'connecting'}
           micAvailable={typeof navigator.mediaDevices?.getUserMedia === 'function'}
           speechActive={speechActive} voiceError={voiceError} onMic={() => void toggleVoiceMode()}
@@ -825,29 +956,42 @@ function App() {
           composer={{ composerInput, inputValue, onInput: setInputValue, onSubmit: submitText }}
           themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={handleClear}
           feedback={chatFeedback} onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
-          context={!asking && <div className="stage-context">
-            {practicing && <button className="button stage-chip" type="button" aria-haspopup="dialog"
-              onClick={() => setDrawer('scenario')}>
-              Scenario {quiz.number} of {quiz.total}<ChevronDown size={14} aria-hidden="true" />
-            </button>}
+          practiceActions={reviewingAttempt && (
+            <div className="practice-actions" role="group" aria-label="After your attempt">
+              <button type="button" ref={retryObjectionControl} className="button button--primary" disabled={isBusy}
+                onClick={() => runPracticeAction('retry', 'Retry scenario')}>Retry objection</button>
+              <button type="button" className="button" disabled={isBusy}
+                onClick={() => runPracticeAction('next', 'Continue')}>
+                {quiz.number === quiz.total ? 'Finish practice' : 'Next scenario'}
+              </button>
+              {assessed && (
+                <button type="button" className="button button--quiet" aria-haspopup="dialog"
+                  onClick={() => setDrawer('feedback')}>Review feedback</button>
+              )}
+            </div>
+          )}
+          context={!asking && <>
+            {practicing && (
+              <div className="practice-progress" role="group" aria-label="Practice progress">
+                <p className="practice-progress__count" aria-live="polite" aria-atomic="true">
+                  <strong>Scenario {quiz.number} of {quiz.total}</strong>{' '}<span>Attempt {quiz.attempt_number}</span>
+                </p>
+                <button className="button button--quiet" type="button" aria-haspopup="dialog"
+                  onClick={() => setDrawer('scenario')}>Read objection</button>
+              </div>
+            )}
             {finishedPractice && <button className="button stage-chip" type="button" aria-haspopup="dialog"
               onClick={() => setDrawer('summary')}>
               <ScrollText size={15} aria-hidden="true" />Practice summary
             </button>}
-            {assessed && !finishedPractice && (
-              <button className="button stage-chip" type="button" aria-haspopup="dialog"
-                onClick={() => setDrawer('feedback')}>
-                {recentScore && <strong>{recentScore.score}%</strong>} View feedback
-              </button>
-            )}
-          </div>} />
+          </>} />
 
         <ConversationDrawer view={drawer} onClose={() => setDrawer(null)} messages={messages} chatLog={chatLog}
           onScroll={({ currentTarget }) => {
             const { scrollTop, scrollHeight, clientHeight } = currentTarget;
             followChat.current = scrollHeight - scrollTop - clientHeight < 64;
           }} quiz={quiz} busy={isBusy} onSkip={() => runPracticeAction('next', 'Skip scenario')}
-          assessed={assessed} assessments={assessments} />
+          assessed={assessed} assessments={assessments} reviewed={reviewed} onHistory={() => setDrawer('history')} />
       </main>
     </div>
   );

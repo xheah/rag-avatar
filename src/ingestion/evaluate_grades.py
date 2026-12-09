@@ -9,6 +9,8 @@ from time import perf_counter
 
 from src.config import BASE_DIR, GROQ_GRADER_MODEL
 from src.llm.tutor import assess_answer
+from src.rubric import configured_weights, weighted_score
+from src.vectorstore.playbook import search_playbook
 from src.tutor import scenarios
 
 
@@ -19,17 +21,26 @@ async def evaluate(dataset: list[dict]) -> dict:
     for index, case in enumerate(dataset, 1):
         scenario = catalog[case["scenario_id"]]
         started = perf_counter()
-        result = await assess_answer(scenario.question, scenario.document, case["rep_answer_query"])
-        timings.append(1000 * (perf_counter() - started))
-        if result.feedback is None:
-            cases.append({"case": index, "scenario_id": scenario.id, "grade": None, "expected": case["expected_score"]})
+        expected = int(str(case["expected_score"]).rstrip("%"))
+        try:
+            result = await assess_answer(
+                scenario.id, scenario.document, case["rep_answer_query"], {},
+                passages=search_playbook(scenario.question, limit=2, mode="keyword"),
+            )
+        finally:
+            timings.append(1000 * (perf_counter() - started))
+        weights = configured_weights()
+        levels = {item.id: item.level for item in result.criteria}
+        if levels.keys() != weights.keys():
+            cases.append({"case": index, "scenario_id": scenario.id, "grade": None, "expected": expected})
             continue
-        score = result.feedback.score
-        error = abs(score - case["expected_score"])
+        score = weighted_score(levels, weights)
+        error = abs(score - expected)
         errors.append(error)
         if error > 10:
-            cases.append({"case": index, "scenario_id": scenario.id, "grade": score, "expected": case["expected_score"]})
+            cases.append({"case": index, "scenario_id": scenario.id, "grade": score, "expected": expected})
     return {
+        "dataset_kind": "synthetic_regression",
         "model": GROQ_GRADER_MODEL,
         "cases": len(dataset),
         "scored_cases": len(errors),

@@ -1,62 +1,167 @@
-import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, X } from 'lucide-react';
 import { IconButton } from './CallStage';
 import { TutorMessage } from './TutorMessage';
 
 const titles = {
   transcript: 'Transcript',
+  history: 'Practice history',
   scenario: 'Current scenario',
   feedback: 'Assessment feedback',
   summary: 'Practice summary',
 };
 
-function AssessmentDetails({ message }) {
-  const { score, strength, next_step: nextStep, rubric } = message.assessment;
-  const criteria = message.explanation?.criteria;
+const signed = value => value > 0 ? `+${value}` : String(value);
+
+function DrawerDisclosure({ title, score, children }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+
   return (
-    <div className="assessment">
-      <p className="assessment-score">{score}%</p>
-      {strength && <section><h3>What worked</h3><p>{strength}</p></section>}
-      {nextStep && <section><h3>What to try next</h3><p>{nextStep}</p></section>}
-      {!!criteria?.length && (
-        <section><h3>Rubric criteria</h3>
-          <ul>{criteria.map((criterion, index) =>
-            <li key={index}>{criterion.met ? 'Met' : 'Missed'} · {criterion.text}</li>)}</ul>
-        </section>
-      )}
-      {!criteria?.length && !!rubric?.length && (
-        <details>
-          <summary>Rubric criteria</summary>
-          <ol>{rubric.map((criterion, index) => <li key={index}>{criterion}</li>)}</ol>
-        </details>
-      )}
+    <div className="drawer-disclosure">
+      <button type="button" className="drawer-disclosure__toggle" id={`${id}-heading`}
+        aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(open => !open)}>
+        <span>{title}</span>
+        {score != null && <strong className="drawer-disclosure__score">{score}%</strong>}
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      <div className="drawer-disclosure__panel" id={id} role="region" aria-labelledby={`${id}-heading`} inert={!expanded}>
+        <div className="drawer-disclosure__clip">
+          <div className="drawer-disclosure__body">{children}</div>
+        </div>
+      </div>
     </div>
   );
 }
 
+function Comparison({ comparison }) {
+  const improved = comparison.criteria.filter(item => item.improved);
+  const unresolved = comparison.criteria.filter(item => item.unresolved);
+  return (
+    <DrawerDisclosure title="Compare attempts">
+      <p>{comparison.previous_score}% → {comparison.current_score}% ({signed(comparison.score_change)} points)</p>
+      <ul>{comparison.criteria.map(item => (
+        <li key={item.id}>{item.label} · {item.previous.level} → {item.current.level} ({signed(item.delta)})</li>
+      ))}</ul>
+      <section>
+        <h3>Evidence of improvement</h3>
+        {improved.length ? <ul>{improved.map(item => (
+          <li key={item.id}>
+            <strong>{item.label}</strong>
+            <p>Previous{item.previous.evidence ? ` “${item.previous.evidence}”` : ' · No evidence credited'}. {item.previous.reason}</p>
+            <p>Current “{item.current.evidence}”. {item.current.reason}</p>
+          </li>
+        ))}</ul> : <p>No improvement could be confirmed from the two responses.</p>}
+      </section>
+      {!!unresolved.length && <section>
+        <h3>Still needs work</h3>
+        <ul>{unresolved.map(item => (
+          <li key={item.id}>{item.label} · {item.current.reason}</li>
+        ))}</ul>
+      </section>}
+      <section><h3>Next action</h3><p>{comparison.next_action}</p></section>
+    </DrawerDisclosure>
+  );
+}
+
+function AssessmentDetails({ message, previousAttempts = [] }) {
+  const feedback = message.assessment;
+  const { score, strength, primary_weakness: weakness, retry_instruction: instruction } = feedback;
+  return (
+    <div className="assessment">
+      {score == null ? <p>Overall score unavailable for this attempt.</p> : <p className="assessment-score">{score}%</p>}
+      {feedback.insufficient_evidence && <p>There was insufficient evidence to assess this response.</p>}
+      {strength && <section><h3>What worked</h3><p>{strength}</p></section>}
+      {weakness && <section><h3>Focus · {feedback.labels[feedback.focus_skill]}</h3><p>{weakness}</p></section>}
+      {feedback.coaching_text && <section><h3>Coaching</h3><p>{feedback.coaching_text}</p></section>}
+      {instruction && !feedback.coaching_text && <section><h3>What to try next</h3><p>{instruction}</p></section>}
+      {!!feedback.critical_errors?.length && <section className="assessment-errors">
+        <h3>Critical errors</h3>
+        <ul>{feedback.critical_errors.map((item, index) => (
+          <li key={index}>“{item.evidence}” · {item.reason}</li>
+        ))}</ul>
+      </section>}
+      <div className="drawer-disclosures">
+        {feedback.comparison && <Comparison comparison={feedback.comparison} />}
+        {!!feedback.criteria?.length && <DrawerDisclosure title="Competency breakdown">
+          <ul className="assessment-criteria">
+            {feedback.criteria.map(item => <li key={item.id}>
+              <div className="assessment-criteria__heading">
+                <strong>{feedback.labels[item.id]}</strong>
+                <span>{item.level}/{item.max_level}</span>
+              </div>
+              {item.evidence && <blockquote>{item.evidence}</blockquote>}
+              <p>{item.reason}</p>
+            </li>)}
+          </ul>
+        </DrawerDisclosure>}
+        {!!feedback.rubric?.length && <DrawerDisclosure title="Scenario requirements">
+          <ol>{feedback.rubric.map(point => <li key={point}>{point}</li>)}</ol>
+        </DrawerDisclosure>}
+        {!!feedback.sources?.length && <DrawerDisclosure title="Playbook guidance">
+          {feedback.sources.map(source => <section key={source.id}><h3>{source.title}</h3><p>{source.excerpt}</p></section>)}
+        </DrawerDisclosure>}
+        {message.transcript && <DrawerDisclosure title="Your response"><p>{message.transcript}</p></DrawerDisclosure>}
+        {!!previousAttempts.length && <DrawerDisclosure title="Previous attempts">
+          {previousAttempts.map(attempt => <AttemptDisclosure key={attempt.key} message={attempt} />)}
+        </DrawerDisclosure>}
+      </div>
+    </div>
+  );
+}
+
+function AttemptDisclosure({ message }) {
+  return (
+    <DrawerDisclosure title={`Scenario ${message.assessmentNumber} · Attempt ${message.attemptNumber}`}
+      score={message.assessment.score}>
+      <AssessmentDetails message={message} />
+    </DrawerDisclosure>
+  );
+}
+
 export function ConversationDrawer({
-  view, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments,
+  view: requestedView, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments, reviewed, onHistory,
 }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
+  const [view, setView] = useState(requestedView);
+  if (requestedView && requestedView !== view) setView(requestedView);
+
+  const visible = Boolean(view);
+  const closing = visible && !requestedView;
   useEffect(() => {
     const node = dialog.current;
-    if (!view || !node) return;
+    if (!visible || !node) return;
     const opener = document.activeElement;
     node.showModal();
-    closeButton.current?.focus();
     return () => {
       if (node.open) node.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
-  }, [view]);
+  }, [visible]);
+
+  useEffect(() => {
+    if (requestedView) closeButton.current?.focus();
+  }, [requestedView]);
+
+  useEffect(() => {
+    if (!closing) return;
+    const animations = dialog.current?.getAnimations?.() ?? [];
+    let current = true;
+    // Keep the dialog modal until its exit transition finishes.
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (current) setView(null);
+    });
+    return () => { current = false; };
+  }, [closing]);
+
   if (!view) return null;
 
   return (
-    <dialog className="conversation-drawer" data-view={view} ref={dialog} aria-labelledby="drawer-title"
+    <dialog className="conversation-drawer" data-view={view} data-closing={closing || undefined} ref={dialog} aria-labelledby="drawer-title"
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="drawer-frame">
+      <div className="drawer-frame" inert={closing}>
         <header className="drawer-header">
           <h2 id="drawer-title">{titles[view]}</h2>
           <IconButton ref={closeButton} label={`Close ${titles[view].toLowerCase()}`} onClick={onClose}>
@@ -64,32 +169,38 @@ export function ConversationDrawer({
           </IconButton>
         </header>
         {view === 'transcript' ? (
+          <>
+            {!!reviewed.length && <div className="transcript-tools">
+              <button className="button" type="button" onClick={onHistory}>Practice history</button>
+            </div>}
           <div role="log" aria-label="Chat messages" className="chat-log" ref={chatLog} tabIndex={0} onScroll={onScroll}>
             {messages.map(message => <TutorMessage key={message.key} message={message} />)}
             {!messages.some(message => message.content) && <p className="drawer-empty">The transcript will appear here as you talk.</p>}
           </div>
+          </>
         ) : (
           <div className="drawer-content">
             {view === 'scenario' && quiz?.scenario && (
               <>
                 <p className="drawer-meta">Scenario {quiz.number} of {quiz.total}</p>
                 <p>{quiz.scenario}</p>
-                <button className="button" type="button" disabled={busy} onClick={onSkip}>Skip scenario</button>
+                {quiz.phase === 'question' && <button className="button" type="button" disabled={busy} onClick={onSkip}>Skip scenario</button>}
               </>
             )}
-            {view === 'feedback' && assessed && <AssessmentDetails message={assessed} />}
+            {view === 'feedback' && assessed && <>
+              <p className="drawer-meta">Scenario {assessed.assessmentNumber} · Attempt {assessed.attemptNumber}</p>
+              <AssessmentDetails message={assessed} previousAttempts={assessments.slice(0, -1).reverse()} />
+            </>}
+            {view === 'history' && <ol className="summary-results">{reviewed.slice().reverse().map(message => (
+              <li key={message.key}><AttemptDisclosure message={message} /></li>
+            ))}</ol>}
             {view === 'summary' && (
               <>
-                <p className="drawer-meta">{quiz.phase === 'complete' ? 'Practice complete' : 'Practice ended'}</p>
+                <p className="drawer-meta">{quiz?.phase === 'complete' ? 'Practice complete' : 'Practice ended'}</p>
                 <p>{assessments.length ? `${assessments.length} ${assessments.length === 1 ? 'response' : 'responses'} assessed`
                   : 'No responses were assessed in this round.'}</p>
                 {assessments.length > 0 && <ol className="summary-results">{assessments.map(message => (
-                  <li key={message.key}>
-                    <details>
-                      <summary>Scenario {message.assessmentNumber} <strong>{message.assessment.score}%</strong></summary>
-                      <AssessmentDetails message={message} />
-                    </details>
-                  </li>
+                  <li key={message.key}><AttemptDisclosure message={message} /></li>
                 ))}</ol>}
               </>
             )}
