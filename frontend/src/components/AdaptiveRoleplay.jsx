@@ -11,7 +11,7 @@ export function AdaptiveBrief({ scenario, language = 'en' }) {
     <>
       <p className="drawer-meta">{scenario.role} · {scenario.organization}</p>
       <p>{scenario.briefing}</p>
-      <p><strong>{language === 'zh' ? '你的目标' : 'Your objective'}</strong> {scenario.objective}</p>
+      <p><strong>{language === 'zh' ? '你的目标' : 'Your objective:'}</strong> {scenario.objective}</p>
     </>
   );
 }
