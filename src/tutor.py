@@ -12,7 +12,9 @@ from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
+from src import mandarin
 from src.config import GROQ_GRADER_MODEL
+from src.presentation import Language
 from src.rubric import ANCHORS, GRADING_PROMPT_VERSION, LABELS, assessment_score, compare_attempts, configured_weights
 from src.llm.tutor import assess_answer, stream_coaching
 from src.utils.state import QuizProgress
@@ -66,7 +68,9 @@ def practice_plan(catalog):
 def choose_action(action: TurnAction, query: str, progress: QuizProgress | None) -> TurnAction:
     if action != "auto":
         return action
-    message = query.strip().rstrip(".!?").casefold().replace("’", "'")
+    message = query.strip().rstrip(".!?。！？").casefold().replace("’", "'")
+    if (command := mandarin.COMMANDS.get(message)) and (command == "start" or progress):
+        return command
     if re.fullmatch(r"(?:(?:please|let's) )?start (?:(?:a|the) )?(?:sales )?(?:quiz|practice(?: session)?)", message):
         return "start"
     if message in {"stop", "stop quiz", "end quiz", "quit quiz", "stop practice", "end practice"} and progress:
@@ -92,10 +96,21 @@ def public_feedback(feedback):
     return {key: feedback[key] for key in ("score", "strength", "coaching_condition")}
 
 
-def public_progress(progress: QuizProgress, catalog: dict) -> dict:
+def scenario_question(scenario: dict, language: Language) -> str:
+    if language == "zh" and scenario.get("version", "1") == "1":
+        return mandarin.QUESTIONS.get(scenario["id"], scenario["question"])
+    return scenario["question"]
+
+
+def practice_prompt(scenario: dict, language: Language) -> str:
+    question = scenario_question(scenario, language)
+    return f"{question}你会怎么回答？" if language == "zh" else f"{question} How would you respond?"
+
+
+def public_progress(progress: QuizProgress, catalog: dict, language: Language = "en") -> dict:
     last = progress.last_attempt if progress.phase == "feedback" else None
     return {
-        "scenario": progress.scenario["question"] if progress.scenario else None,
+        "scenario": scenario_question(progress.scenario, language) if progress.scenario else None,
         "scenario_id": progress.active_id,
         "round_id": progress.round_id,
         "state_key": practice_state_key(progress),
@@ -110,17 +125,18 @@ def public_progress(progress: QuizProgress, catalog: dict) -> dict:
     }
 
 
-def advance_scenario(catalog: dict[str, Scenario], progress: QuizProgress) -> tuple[QuizProgress, str]:
+def advance_scenario(catalog: dict[str, Scenario], progress: QuizProgress, language: Language = "en") -> tuple[QuizProgress, str]:
     next_id = next((key for key in progress.scenario_ids or catalog if key not in progress.asked_ids), None)
     if next_id is None:
         return replace(progress, active_id=None, scenario=None, phase="complete", last_attempt=None), (
-            "You’ve reached the end of the practice round. You can review your attempts in the summary."
+            "这轮练习结束了。你可以在总结里回顾自己的回答。"
+            if language == "zh" else "You’ve reached the end of the practice round. You can review your attempts in the summary."
         )
     scenario = catalog[next_id]
     return replace(
         progress, asked_ids=(*progress.asked_ids, next_id), active_id=next_id,
         scenario=asdict(scenario), phase="question", attempt_number=1, last_attempt=None,
-    ), f"{scenario.question} How would you respond?"
+    ), practice_prompt(asdict(scenario), language)
 
 
 def explanation(summary: str, **details) -> dict:
@@ -137,33 +153,50 @@ async def tutor_events(
     progress: QuizProgress | None,
     history: list[dict],
     metrics: dict,
+    language: Language = "en",
 ):
     """Yield public content and a final outcome for the transport to commit."""
     catalog = scenarios()
+    zh = language == "zh"
     action = choose_action(action, query, progress)
     if action == "ask":
-        if query.casefold().strip(" .!?") in GREETINGS:
-            yield text_event("Hi, I’m Nathan. Ask me a sales question or start a practice scenario.")
-            yield explanation("I treated this as a greeting and offered the two training options.")
+        if query.casefold().strip(" .!?。！？") in GREETINGS | mandarin.GREETINGS:
+            yield text_event("你好，我是 Nathan。你可以问我销售问题，也可以开始练习。"
+                             if zh else "Hi, I’m Nathan. Ask me a sales question or start a practice scenario.")
+            yield explanation("这是问候语。你可以提问或开始练习。"
+                              if zh else "I treated this as a greeting and offered the two training options.")
             yield {"type": "outcome", "progress": progress, "route": "CHAT"}
             return
 
-        scope, lookup = question_scope(query)
+        scope, lookup = mandarin.question_scope(query) if zh else question_scope(query)
+        if zh and scope == "search":
+            # English and mixed-language questions still go through product-claim checks.
+            scope, lookup = question_scope(lookup)
+        verify = mandarin.VERIFY if zh else VERIFY
         metrics["answer_scope"] = scope
         if scope in {"clarify", "product_detail"}:
-            yield text_event(CLARIFY if scope == "clarify" else VERIFY)
-            yield explanation("I need more buyer context." if scope == "clarify" else "The playbook gives guidance, while account-specific facts require verification.")
+            clarify = mandarin.CLARIFY if zh else CLARIFY
+            yield text_event(clarify if scope == "clarify" else verify)
+            if scope == "clarify":
+                yield explanation("需要了解更多客户背景。" if zh else "I need more buyer context.")
+            else:
+                yield explanation("销售手册提供指导。具体产品或合同信息需要另行核实。"
+                                  if zh else "The playbook gives guidance, while account-specific facts require verification.")
             yield {"type": "outcome", "progress": progress, "route": "RAG"}
             return
-        if scope == "search" and re.match(r"^(?:what about|and |how about|why |how (?:so|would that)|can you expand)\b", query, re.I):
+        if scope == "search" and re.match(
+            r"^(?:(?:what about|and |how about|why |how (?:so|would that)|can you expand)\b|那如果|那要是|那怎么|那为什么|能详细说说)",
+            query, re.I,
+        ):
             recent = next((item["content"] for item in reversed(history) if item["role"] == "user"), "")
             lookup = f"{recent[-480:]} {query}"
+        search_query = f"{lookup} {mandarin.lookup_terms(lookup)}" if zh else lookup
         started = perf_counter()
         try:
-            passages = await asyncio.wait_for(asyncio.to_thread(search_playbook, lookup), timeout=2.0)
+            passages = await asyncio.wait_for(asyncio.to_thread(search_playbook, search_query), timeout=2.0)
         except Exception as error:
             logger.warning("Playbook search unavailable: %s", type(error).__name__)
-            passages = await asyncio.to_thread(search_playbook, lookup, mode=DEFAULT_SEARCH_MODE)
+            passages = await asyncio.to_thread(search_playbook, search_query, mode=DEFAULT_SEARCH_MODE)
             metrics["retrieval_fallback"] = True
         metrics["retrieval_ms"] = round(1000 * (perf_counter() - started), 1)
         if passages:
@@ -171,9 +204,11 @@ async def tutor_events(
                 metrics["answer_scope"] = "supported"
             answer = []
             if scope == "partial":
-                yield text_event(f"{VERIFY} ")
+                yield text_event(f"{verify} ")
             started = perf_counter()
-            async with aclosing(stream_coaching(lookup if scope == "partial" else query, passages, history[-6:], metrics)) as stream:
+            async with aclosing(stream_coaching(
+                lookup if scope == "partial" else query, passages, history[-6:], metrics, language=language,
+            )) as stream:
                 async for text in stream:
                     if "llm_first_ms" not in metrics:
                         metrics["llm_first_ms"] = round(1000 * (perf_counter() - started), 1)
@@ -183,33 +218,38 @@ async def tutor_events(
             metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
             sources = supporting_sources("".join(answer), passages)
             metrics["cited_passages"] = len(sources)
-            yield explanation(
-                "The quoted guidance appears in the playbook." if sources else "Playbook passages informed this coaching reply.",
-                **({"sources": sources} if sources else {}),
-            )
+            summary = "The quoted guidance appears in the playbook." if sources else "Playbook passages informed this coaching reply."
+            if zh:
+                summary = "引用的建议来自销售手册。" if sources else "这条建议参考了销售手册。"
+            yield explanation(summary, **({"sources": sources} if sources else {}))
         else:
             metrics["answer_scope"] = "unsupported"
-            yield text_event(UNSUPPORTED if scope != "partial" else VERIFY)
-            yield explanation("The sales playbook search found insufficient material for this question.")
+            unsupported = mandarin.UNSUPPORTED if zh else UNSUPPORTED
+            yield text_event(unsupported if scope != "partial" else verify)
+            yield explanation("销售手册里没有足够的资料来回答这个问题。"
+                              if zh else "The sales playbook search found insufficient material for this question.")
         yield {"type": "outcome", "progress": progress, "route": "RAG"}
         return
 
     quiz = progress
     if action == "end" and progress:
         quiz = replace(progress, active_id=None, scenario=None, phase="ended", last_attempt=None)
-        yield text_event("Practice ended. You can start a new scenario whenever you’re ready.")
+        yield text_event("练习结束了。准备好后，你可以开始新的练习。"
+                         if zh else "Practice ended. You can start a new scenario whenever you’re ready.")
     elif action == "answer" and progress and progress.active_id:
         if progress.phase == "feedback":
-            yield text_event("Say retry to practise this objection again, or continue to move on.")
-        elif RUBRIC_REQUEST.fullmatch(query.strip().replace("’", "'")):
-            yield text_event("I’ll explain the score after your answer. What would you say to this prospect?")
+            yield text_event("说「重试」可以再练一次，说「继续」可以进入下一题。"
+                             if zh else "Say retry to practise this objection again, or continue to move on.")
+        elif RUBRIC_REQUEST.fullmatch(query.strip().replace("’", "'")) or mandarin.RUBRIC_REQUEST.fullmatch(query.strip()):
+            yield text_event("回答后我会解释评分。你会怎么回复这位客户？"
+                             if zh else "I’ll explain the score after your answer. What would you say to this prospect?")
         else:
             scenario = Scenario(**progress.scenario)
             started = perf_counter()
             yield {"type": "evaluating"}
             # Use the same playbook inputs on every attempt at this scenario.
             passages = search_playbook(scenario.question, limit=2, mode="legacy-keyword")
-            assessed = await assess_answer(scenario.id, scenario.document, query, metrics, passages=passages)
+            assessed = await assess_answer(scenario.id, scenario.document, query, metrics, passages=passages, language=language)
             metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
             raw_rubric = scenario.document.partition("Rubric/Key Points:")[2].strip()
             score = assessment_score(assessed, progress.weights)
@@ -234,18 +274,24 @@ async def tutor_events(
                         f'Your {improvement["label"].lower()} improved. '
                         f'{improvement["current"]["reason"]}'
                     )
+                    if zh:
+                        comparison_line = f'这次的表现有进步。{improvement["current"]["reason"]}'
             coaching = " ".join(filter(None, (
                 comparison_line or assessed.strength.strip(), assessed.primary_weakness, assessed.retry_instruction,
             )))
             coaching = getattr(assessed, "coaching_text", "") or coaching
             if assessed.insufficient_evidence:
-                coaching = f"I didn’t hear enough to assess that response. {assessed.retry_instruction}"
+                prefix = "这次的回答信息不足，暂时无法评估。" if zh else "I didn’t hear enough to assess that response. "
+                coaching = prefix + assessed.retry_instruction
             ordinary = scenario.id in progress.ordinary_feedback_ids
             if ordinary:
                 if score is None:
                     coaching = "I couldn’t verify a score for that response. You can try the objection again."
+                    if zh:
+                        coaching = "这次没有可验证的评分。你可以再练一次。"
                 else:
-                    coaching = f"Your response scored {score} percent. {assessed.strength}".strip()
+                    coaching = (f"这次的得分是百分之{score}。{assessed.strength}"
+                                if zh else f"Your response scored {score} percent. {assessed.strength}").strip()
                 feedback["coaching_condition"] = "ordinary"
             attempt = {
                 "id": uuid4().hex, "round_id": progress.round_id, "scenario": progress.scenario,
@@ -262,15 +308,15 @@ async def tutor_events(
             yield text_event(coaching)
             yield explanation(coaching if ordinary else assessed.primary_weakness or coaching,
                               sources=[] if ordinary else feedback["sources"])
-            yield {"type": "quiz", "content": public_progress(quiz, catalog)}
+            yield {"type": "quiz", "content": public_progress(quiz, catalog, language)}
             yield {"type": "outcome", "progress": quiz, "route": "RAG", "attempt": attempt}
             return
     elif action == "retry" and progress and progress.phase == "feedback":
         quiz = replace(progress, phase="question", attempt_number=progress.attempt_number + 1)
-        yield text_event(f"{quiz.scenario['question']} How would you respond?")
+        yield text_event(practice_prompt(quiz.scenario, language))
     elif action in {"start", "next"}:
         if action == "next" and progress and not progress.active_id:
-            yield text_event("Start a new practice round to continue.")
+            yield text_event("请开始一轮新的练习。" if zh else "Start a new practice round to continue.")
         else:
             if action == "start" or not progress:
                 order, ordinary = practice_plan(catalog)
@@ -278,12 +324,14 @@ async def tutor_events(
                                     scenario_ids=order, ordinary_feedback_ids=ordinary)
             elif quiz.active_id not in quiz.completed_ids:
                 quiz = replace(quiz, skipped_ids=(*quiz.skipped_ids, quiz.active_id))
-            quiz, prompt = advance_scenario(catalog, quiz)
+            quiz, prompt = advance_scenario(catalog, quiz, language)
             yield text_event(prompt)
     else:
-        yield text_event("Start practice to answer a prospect objection and get coaching.")
+        yield text_event("开始练习，试着回应客户的异议并获得反馈。"
+                         if zh else "Start practice to answer a prospect objection and get coaching.")
 
     if quiz:
-        yield {"type": "quiz", "content": public_progress(quiz, catalog)}
-    yield explanation("Practice follows the scenario list. Feedback is calculated after each answer.")
+        yield {"type": "quiz", "content": public_progress(quiz, catalog, language)}
+    yield explanation("练习按场景顺序进行，每次回答后都会给出反馈。"
+                      if zh else "Practice follows the scenario list. Feedback is calculated after each answer.")
     yield {"type": "outcome", "progress": quiz, "route": "RAG"}

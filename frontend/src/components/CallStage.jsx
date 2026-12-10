@@ -8,7 +8,7 @@ export function IconButton({ label, tooltip = label, children, className = '', .
     data-tooltip={tooltip} {...props}>{children}</button>;
 }
 
-function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line, onTranscript, adaptive }) {
+function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line, onTranscript, adaptive, language }) {
   const [spoken, setSpoken] = useState('');
   useEffect(() => {
     if (!active) return;
@@ -38,21 +38,22 @@ function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line
         {longReply && <button className="caption-transcript" type="button" aria-haspopup="dialog"
           onClick={onTranscript}>Read in transcript</button>}
       </div>
-      <p aria-label={transcript ? 'Live transcript' : speaker === 'You' ? 'Your speech captions' : 'Nathan’s speech captions'}
+      <p lang={line?.language ?? language} aria-label={transcript ? 'Live transcript' : speaker === 'You' ? 'Your speech captions' : 'Nathan’s speech captions'}
         className={readable ? 'caption-copy caption-copy--readable' : 'caption-copy'}
         tabIndex={readable && text.length > 100 ? 0 : undefined}>{text}</p>
     </div>
   );
 }
 
-function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, asking, busy, maxLength = 4000 }) {
+function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, asking, busy, language, maxLength = 4000 }) {
   useEffect(() => { composerInput.current?.focus({ preventScroll: true }); }, [composerInput]);
   return (
     <form id="stage-composer" className="stage-composer" onSubmit={onSubmit}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
       <div className="stage-composer__input" data-draft={inputValue}>
-        <textarea rows={1} maxLength={maxLength} ref={composerInput} aria-label="Your response"
-          placeholder={asking ? 'Ask Nathan a question…' : 'Type a response…'} value={inputValue}
+        <textarea rows={1} maxLength={maxLength} ref={composerInput} aria-label="Your response" lang={language}
+          placeholder={language === 'zh' ? (asking ? '向 Nathan 提问…' : '输入你的回答…')
+            : (asking ? 'Ask Nathan a question…' : 'Type a response…')} value={inputValue}
           onChange={event => onInput(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) onSubmit(event);
@@ -66,12 +67,12 @@ function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, askin
 }
 
 export function CallStage({
-  avatar, mode, videoStage, status, statusLabel, voiceActive, micReady, micAvailable, speechActive, voiceError, onMic,
+  avatar, mode, showVideoAvatar, videoStage, status, statusLabel, voiceActive, micReady, micAvailable, speechActive, voiceError, onMic,
   spokenReplies, onSound, captions, onCaptions, readCaption, onSpokenCaption, transcript, line, onAvatar, videoNotice,
   needsPlay, onPlay, busy, replyState, onStop, practicing, asking, onStart, onEnd, onResume, resumePhase,
   adaptive = false, canRespond = true,
   keyboardOpen, keyboardControl, onKeyboard, composer, context, practiceActions, themeLabel, onTheme, onClear,
-  onManagePractice, feedback, onRetry,
+  language, onLanguage, profiles, profileId, onProfile, onLoadProfiles, feedback, onRetry,
   onTranscript, announcement,
 }) {
   const settings = useRef(null);
@@ -100,8 +101,8 @@ export function CallStage({
   const showFallback = line?.speaker === 'Nathan' && line.textOnly;
 
   return (
-    <section className="avatar-stage" aria-label="Conversation with Nathan" data-mode={mode}
-      style={mode === 'video' ? videoStage : undefined}>
+    <section className="avatar-stage" aria-label="Conversation with Nathan"
+      data-mode={mode === 'video' && !showVideoAvatar ? 'rive' : mode} style={showVideoAvatar ? videoStage : undefined}>
       {avatar}
       <span className="visually-hidden" aria-live="polite" aria-atomic="true">{announcement}</span>
       <div className="stage-top">
@@ -125,8 +126,8 @@ export function CallStage({
 
         {(captions || showFallback) && <SpeechCaptions key={replyState === 'speaking' ? 'playing' : 'quiet'}
           active={captions && replyState === 'speaking'} readCaption={readCaption} onSpokenCaption={onSpokenCaption}
-          transcript={captions ? transcript : ''} line={line} onTranscript={onTranscript} adaptive={adaptive} />}
-        {keyboardOpen && canRespond && <Composer {...composer} asking={asking} busy={busy} onClose={closeKeyboard} />}
+          transcript={captions ? transcript : ''} line={line} onTranscript={onTranscript} adaptive={adaptive} language={language} />}
+        {keyboardOpen && canRespond && <Composer {...composer} asking={asking} busy={busy} language={language} onClose={closeKeyboard} />}
 
         {practiceActions}
         <div className="stage-controls">
@@ -156,10 +157,19 @@ export function CallStage({
                 closeSettings();
               }
             }}>
-              <summary className="button icon-button" aria-label="Call settings" data-tooltip="Call settings">
+              <summary className="button icon-button" aria-label="Call settings" data-tooltip="Call settings"
+                onClick={() => { if (!settings.current.open) void onLoadProfiles(); }}>
                 <Settings2 size={19} aria-hidden="true" />
               </summary>
               <div className="settings-menu">
+                <label className="settings-field">
+                  <span lang={language}>{language === 'zh' ? '对话语言' : 'Conversation language'}</span>
+                  <select value={language} disabled={busy} onChange={event => onLanguage(event.target.value)}>
+                    <option value="en" lang="en">English</option>
+                    <option value="zh" lang="zh-Hans">普通话（简体中文）</option>
+                  </select>
+                </label>
+                <hr />
                 <p className="settings-title">Avatar</p>
                 <button className="settings-option" type="button" aria-pressed={mode === 'rive'}
                   disabled={busy || mode === 'rive'} onClick={() => { closeSettings(); onAvatar(); }}>
@@ -170,15 +180,18 @@ export function CallStage({
                   {mode === 'connecting' ? 'Cancel video' : 'Photorealistic'}
                   {mode === 'video' && <Check size={16} aria-hidden="true" />}
                 </button>
+                {profiles.length > 0 && <label className="settings-field">
+                  <span lang={language}>{language === 'zh' ? '视频形象' : 'Video avatar'}</span>
+                  <select value={profileId} disabled={busy} onChange={event => onProfile(event.target.value)}>
+                    {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
+                  </select>
+                </label>}
                 <hr />
                 <button className="settings-option" type="button" onClick={() => { closeSettings(); onTheme(); }}>
                   {themeLabel}<ThemeIcon size={16} aria-hidden="true" />
                 </button>
                 <button className="settings-option" type="button" onClick={() => { closeSettings(); onClear(); }}>
                   Clear chat
-                </button>
-                <button className="settings-option" type="button" onClick={() => { closeSettings(); onManagePractice(); }}>
-                  Practice data
                 </button>
               </div>
             </details>
@@ -194,7 +207,7 @@ export function CallStage({
             </div>
           </div>
           {showStart && <button className="button start-control" type="button" disabled={busy} onClick={onStart}>
-            <Play size={16} aria-hidden="true" />Start practice
+            <Play size={16} aria-hidden="true" />{language === 'zh' ? '开始练习' : 'Start practice'}
           </button>}
           {showStart && onResume && <button className="button" type="button" disabled={busy} onClick={onResume}>
             {['complete', 'ended'].includes(resumePhase) ? 'View last round' : 'Resume practice'}

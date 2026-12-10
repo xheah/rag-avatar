@@ -11,6 +11,7 @@ from pydantic_core import from_json
 
 from src.config import GROQ_GRADER_MODEL, GROQ_MODEL, get_async_llm_client
 from src.llm.prompts import generate_rag_response_v4_stream
+from src.presentation import Language, prose_language
 from src.rubric import (
     ANCHORS, CRITERION_QUOTE_LIMIT, ERROR_KINDS, RUBRIC_VERSION, SHORT_TEXT_LIMIT, Assessment, AssessmentFeedback,
     transcript_quote,
@@ -76,7 +77,7 @@ class PracticeFeedback(AssessmentFeedback):
     assessment_verified: bool = Field(default=False, exclude=True)
 
 
-def usable_feedback(raw, scenario_id, answer, passages, metrics=None):
+def usable_feedback(raw, scenario_id, answer, passages, metrics=None, language: Language = "en"):
     text = raw.strip()
     if text.startswith("```"):
         text = text.partition("\n")[2].removesuffix("```").strip()
@@ -106,7 +107,9 @@ def usable_feedback(raw, scenario_id, answer, passages, metrics=None):
         criteria.setdefault(key, {
             "id": key, "level": int(level), "max_level": 4,
             "evidence": quote,
-            "reason": feedback_text(item.get("reason")) or "The grader supplied a level for this competency.",
+            "reason": feedback_text(item.get("reason")) or (
+                "评估给出了这项技能的等级。" if language == "zh" else "The grader supplied a level for this competency."
+            ),
         })
 
     errors = []
@@ -132,13 +135,14 @@ def usable_feedback(raw, scenario_id, answer, passages, metrics=None):
         coaching_text=prose,
         primary_weakness=coaching_fields[1],
         focus_skill=focus, retry_instruction=coaching_fields[2]
-        or "Try asking one question about the prospect’s main concern before offering a next step.",
+        or ("提出下一步前，先问清客户最关心的问题。" if language == "zh"
+            else "Try asking one question about the prospect’s main concern before offering a next step."),
         insufficient_evidence=payload.get("insufficient_evidence") is True and not any(c["level"] for c in criteria.values()),
         source_id=next((p.id for p in passages if p.id == source), None),
     )
 
 
-async def assess_answer(scenario_id, document, answer, metrics, *, passages=()):
+async def assess_answer(scenario_id, document, answer, metrics, *, passages=(), language: Language = "en"):
     payload = {
         "scenario_id": scenario_id, "rubric_version": RUBRIC_VERSION, "scenario": document,
         "anchors": ANCHORS, "learner_transcript": answer,
@@ -152,7 +156,7 @@ async def assess_answer(scenario_id, document, answer, metrics, *, passages=()):
         response = await get_async_llm_client().chat.completions.create(
             model=GROQ_GRADER_MODEL,
             messages=[
-                {"role": "system", "content": f"{ASSESSMENT_INSTRUCTION}\n{ASSESSMENT_SCHEMA}"},
+                {"role": "system", "content": f"{ASSESSMENT_INSTRUCTION}{prose_language(language)}\n{ASSESSMENT_SCHEMA}"},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ],
             temperature=0, max_completion_tokens=2400, **options,
@@ -168,7 +172,7 @@ async def assess_answer(scenario_id, document, answer, metrics, *, passages=()):
         assessment = Assessment.model_validate_json(raw).verify(scenario_id, answer, passages)
     except ValueError:
         metrics["assessment_invalid"] = True
-        assessment = usable_feedback(raw, scenario_id, answer, passages, metrics)
+        assessment = usable_feedback(raw, scenario_id, answer, passages, metrics, language)
     else:
         assessment = PracticeFeedback(**assessment.model_dump(), assessment_verified=True)
     metrics["llm_usable_ms"] = round((perf_counter() - started) * 1000, 1)
@@ -209,7 +213,9 @@ async def public_answer(tokens):
         raise ValueError("The tutor did not finish its public answer")
 
 
-async def stream_coaching(question: str, passages: list[Passage], history: list[dict], metrics: dict | None = None):
+async def stream_coaching(
+    question: str, passages: list[Passage], history: list[dict], metrics: dict | None = None, *, language: Language = "en",
+):
     documents = [{"document": f"{passage.title}\n{passage.text}"} for passage in passages]
     history_text = "\n".join(
         f"{'User' if turn['role'] == 'user' else 'Avatar'}: {turn['content']}" for turn in history
@@ -221,6 +227,7 @@ async def stream_coaching(question: str, passages: list[Passage], history: list[
         metrics["llm_request_ms"] = round((perf_counter() - started) * 1000, 1)
     async with aclosing(generate_rag_response_v4_stream(
         user_query=question, retrieved_documents=documents, chat_history=history_text, on_usage=on_usage,
+        language=language,
     )) as tokens:
         async with aclosing(public_answer(tokens)) as public:
             async for text in public:

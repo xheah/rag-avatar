@@ -22,11 +22,9 @@ import websockets
 from src import practice_store
 from src.adaptive import scenarios as adaptive_scenarios, store as adaptive_store
 from src.adaptive.service import Command as AdaptiveCommand
-from src.access import (
-    COOKIE, GUEST_LIFETIME, RECOVERY_COOKIE, guest_secret, limit_requests, read_guest,
-    recovery_secret, session_key, sign_guest,
-)
+from src.access import COOKIE, GUEST_LIFETIME, guest_secret, limit_requests, read_guest, session_key, sign_guest
 from src.config import BASE_DIR, STT_ENDPOINT_MS
+from src.presentation import DEFAULT_AVATAR, AvatarId, Language, video_avatars
 from src.rubric import configured_weights
 from src.telemetry import emit as telemetry
 from src.tutor import TurnAction, practice_plan, public_feedback, public_progress, scenarios
@@ -50,7 +48,6 @@ PAGE_HEADERS = {
 MAX_VOICE_CONNECTIONS = 24
 VOICE_CONNECT_SECONDS = 20
 VOICE_MAX_SECONDS = 45 * 60
-SIMLI_DEFAULT_FACE = "03ce3ee8-db97-4150-a333-8f643d48fee9"  # Daniel, Simli Trinity-2 preset
 MAX_REQUEST_BYTES = 96 * 1024
 
 
@@ -166,7 +163,12 @@ if (FRONTEND / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
 
 
-class ChatRequest(BaseModel):
+class PresentationRequest(BaseModel):
+    language: Language = "en"
+    avatar_id: AvatarId | None = None
+
+
+class ChatRequest(PresentationRequest):
     message: str = Field(default="", max_length=4000)
     session_id: SessionId = "default_session"
     turn_id: SessionId | None = None
@@ -181,7 +183,7 @@ class ClearRequest(BaseModel):
     session_id: SessionId = "default_session"
 
 
-class AdaptiveTurnRequest(BaseModel):
+class AdaptiveTurnRequest(PresentationRequest):
     session_id: SessionId
     turn_id: SessionId
     message: str = Field(default="", max_length=1500)
@@ -193,16 +195,18 @@ class AdaptiveTurnRequest(BaseModel):
 class AdaptiveRestoreRequest(BaseModel):
     session_id: SessionId
     conversation_id: SessionId | None = None
+    language: Language = "en"
 
 
-class RecoverPractice(BaseModel):
-    code: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]
+class VideoAvatarRequest(BaseModel):
+    avatar_id: AvatarId = DEFAULT_AVATAR
 
 
 class Offer(BaseModel):
     sdp: str = Field(min_length=1, max_length=65_536)
     type: Literal["offer"]
     session_id: SessionId | None = None
+    language: Language = "en"
 
 
 class ClientTiming(BaseModel):
@@ -257,8 +261,14 @@ async def readiness():
             "video_avatar": bool(os.getenv("SIMLI_API_KEY") and os.getenv("CARTESIA_API_KEY"))}
 
 
+@app.get("/api/avatar/video")
+async def list_video_avatars(request: Request):
+    session_key(request, "video_avatar")
+    return {"avatars": [{"id": key, "label": profile.label} for key, profile in video_avatars().items()]}
+
+
 @app.post("/api/avatar/video")
-async def video_avatar(request: Request):
+async def video_avatar(request: Request, selection: VideoAvatarRequest | None = None):
     session_key(request, "video_avatar")
     limit_requests(request, "video_avatar", 4)
     api_key = os.getenv("SIMLI_API_KEY")
@@ -266,7 +276,7 @@ async def video_avatar(request: Request):
         raise HTTPException(503, "Video avatar requires Simli and Cartesia keys.")
 
     config = {
-        "faceId": os.getenv("SIMLI_FACE_ID") or SIMLI_DEFAULT_FACE,
+        "faceId": video_avatars()[selection.avatar_id if selection else DEFAULT_AVATAR].face_id,
         "maxSessionLength": 300,
         "maxIdleTime": 60,
         "streaming_width": 1280,
@@ -358,13 +368,14 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
         req.message.strip(), key, action=req.action, audio=req.speak,
         turn_id=req.turn_id, video_audio=req.speech_format == "video", expected_practice=req.expected_practice,
         ignore_saved_practice=req.ignore_saved_practice,
+        language=req.language, avatar_id=req.avatar_id,
     ))
 
 
 @app.get("/api/adaptive/scenarios")
-async def get_adaptive_scenarios():
+async def get_adaptive_scenarios(language: Language = "en"):
     enabled = adaptive_scenarios.enabled()
-    selected = [scenario.public() for scenario in adaptive_scenarios.catalog().values()] if enabled else []
+    selected = [scenario.public(language) for scenario in adaptive_scenarios.catalog().values()] if enabled else []
     return JSONResponse({"enabled": enabled, "scenarios": selected}, headers={"Cache-Control": "no-store"})
 
 
@@ -375,7 +386,7 @@ async def restore_adaptive(request: Request, req: AdaptiveRestoreRequest):
     limit_requests(request, "adaptive_restore", 60)
     key = session_key(request, req.session_id)
     public = await asyncio.to_thread(adaptive_store.load, key, req.conversation_id)
-    return JSONResponse({"conversation": public.public() if public else None}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"conversation": public.public(req.language) if public else None}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/adaptive/turn")
@@ -388,7 +399,7 @@ async def adaptive_turn(request: Request, req: AdaptiveTurnRequest):
         raise HTTPException(422, "Enter a response only when replying to the buyer.")
     return stream_response(turn_events(
         message, session_key(request, req.session_id), audio=req.speak, turn_id=req.turn_id,
-        video_audio=req.speech_format == "video", adaptive=req.adaptive,
+        video_audio=req.speech_format == "video", adaptive=req.adaptive, language=req.language, avatar_id=req.avatar_id,
     ))
 
 
@@ -399,6 +410,7 @@ async def chat_endpoint(request: Request, req: ChatRequest):
     async with aclosing(turn_events(
         req.message.strip(), key, action=req.action, turn_id=req.turn_id, expected_practice=req.expected_practice,
         ignore_saved_practice=req.ignore_saved_practice,
+        language=req.language,
     )) as events:
         async for event in events:
             match event["type"]:
@@ -426,48 +438,12 @@ async def clear_session(request: Request, req: ClearRequest):
     return {"status": "cleared"}
 
 
-@app.post("/api/practice/recovery-code")
-async def recovery_code(request: Request, req: ClearRequest):
-    key = session_key(request, req.session_id)
-    limit_requests(request, "issue_recovery", 8)
-    if not guest_secret():
-        raise HTTPException(503, "Signed sessions must be configured to issue a recovery code.")
-    code = await asyncio.to_thread(practice_store.issue_recovery, key)
-    if not code:
-        raise HTTPException(404, "No saved practice session is available.")
-    response = JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
-    set_recovery_cookie(response, request, guest_secret(), practice_store.pseudonym(code))
-    return response
-
-
-def set_recovery_cookie(response, request, secret, digest):
-    response.set_cookie(RECOVERY_COOKIE, sign_guest(recovery_secret(secret), digest),
-                        httponly=True, samesite="lax",
-                        secure=os.getenv("TUTOR_ENV") == "production" or request.url.scheme == "https",
-                        max_age=GUEST_LIFETIME)
-
-
-@app.post("/api/practice/recover")
-async def recover_practice(request: Request, req: RecoverPractice):
-    limit_requests(request, "recover", 8)
-    secret = guest_secret()
-    if not secret:
-        raise HTTPException(503, "Signed sessions must be configured to recover practice.")
-    digest = practice_store.pseudonym(req.code)
-    key = await asyncio.to_thread(practice_store.recovery_owner, digest)
-    if not key:
-        raise HTTPException(404, "That recovery code is unavailable or expired.")
-    response = JSONResponse({"session_id": key.rsplit(":", 1)[-1]}, headers={"Cache-Control": "no-store"})
-    set_recovery_cookie(response, request, secret, digest)
-    return response
-
-
 @app.get("/api/practice/{session_id}")
-async def restore_practice(request: Request, session_id: SessionId):
+async def restore_practice(request: Request, session_id: SessionId, language: Language = "en"):
     key = session_key(request, session_id)
     limit_requests(request, "practice", 60)
     progress, attempts = practice_store.restore(key)
-    quiz = public_progress(QuizProgress(**progress), scenarios()) if progress else None
+    quiz = public_progress(QuizProgress(**progress), scenarios(), language) if progress else None
     for attempt in attempts:
         if attempt.get("coaching_condition") == "ordinary":
             attempt["scenario"].pop("document", None)
@@ -476,12 +452,13 @@ async def restore_practice(request: Request, session_id: SessionId):
     return JSONResponse({"quiz": quiz, "attempts": attempts}, headers={"Cache-Control": "no-store"})
 
 
-async def process_audio_track(track, get_channel, *, session_id=None):
+async def process_audio_track(track, get_channel, *, session_id=None, language: Language = "en"):
     key = os.getenv("DEEPGRAM_API_KEY")
     if not key:
         return
+    model = "nova-3&language=zh-CN" if language == "zh" else "nova-2"
     url = (
-        "wss://api.deepgram.com/v1/listen?model=nova-2&encoding=linear16&sample_rate=16000"
+        f"wss://api.deepgram.com/v1/listen?model={model}&encoding=linear16&sample_rate=16000"
         f"&channels=1&smart_format=true&interim_results=true&endpointing={STT_ENDPOINT_MS}"
     )
     started, submitted_samples, provider_duration = time(), 0, None
@@ -584,7 +561,7 @@ async def offer(request: Request, params: Offer):
         if track.kind == "audio" and track_task is None:
             async def process():
                 try:
-                    await process_audio_track(track, lambda: channel, session_id=key)
+                    await process_audio_track(track, lambda: channel, session_id=key, language=params.language)
                 finally:
                     await close()
             track_task = asyncio.create_task(process())

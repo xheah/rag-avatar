@@ -8,7 +8,7 @@ from src import access, practice_store
 from src.api import RedactSessionPaths, app
 
 
-async def test_recovery_restores_only_one_session_and_can_delete_it(monkeypatch):
+async def test_retired_recovery_routes_and_existing_cookie_expiry(monkeypatch):
     monkeypatch.setenv("TUTOR_SESSION_SECRET", "lifecycle-fixture-" * 3)
     monkeypatch.setenv("TUTOR_ENV", "production")
     now = 200_000
@@ -20,25 +20,24 @@ async def test_recovery_restores_only_one_session_and_can_delete_it(monkeypatch)
         for session in ("saved-practice", "other-practice"):
             body = {"session_id": session, "action": "start", "turn_id": "started"}
             assert (await owner.post("/api/chat", json=body)).json()["quiz"]["phase"] == "question"
-        path = "/api/practice/recovery-code"
-        first = (await owner.post(path, json={"session_id": "saved-practice"})).json()["code"]
-        issue = await owner.post(path, json={"session_id": "saved-practice"})
-        code = issue.json()["code"]
-        assert issue.headers["cache-control"] == "no-store"
+        for path in ("/api/practice/recovery-code", "/api/practice/recover"):
+            assert (await owner.post(path, json={"session_id": "saved-practice", "code": "a" * 43})).status_code in (404, 405)
+        secret = access.guest_secret()
+        guest = access.read_guest(owner.cookies[access.COOKIE], secret)
+        digest = practice_store.pseudonym("previously issued code")
         with practice_store.database() as connection:
-            assert connection.execute("SELECT digest FROM practice_recovery").fetchone()[0] == practice_store.pseudonym(code)
-
+            connection.execute("INSERT INTO practice_recovery(digest, session_id) VALUES (?, ?)",
+                               (digest, f"{guest}:saved-practice"))
         now += access.GUEST_LIFETIME + 1
         assert (await owner.get("/api/practice/saved-practice")).status_code == 401
-        assert (await replacement.post("/api/practice/recover", json={"code": first})).status_code == 404
-        recovered = await replacement.post("/api/practice/recover", json={"code": code})
-        assert recovered.json() == {"session_id": "saved-practice"}
-        assert "HttpOnly" in recovered.headers["set-cookie"] and "Secure" in recovered.headers["set-cookie"]
+        payload = f"{digest}.{now}"
+        signature = access.hmac.digest(access.recovery_secret(secret).encode(), payload.encode(), "sha256").hex()
+        replacement.cookies.set(access.RECOVERY_COOKIE, f"{payload}.{signature}")
         assert (await replacement.get("/api/practice/saved-practice")).json()["quiz"]["phase"] == "question"
         assert (await replacement.get("/api/practice/other-practice")).status_code == 401
 
         assert (await replacement.post("/api/clear", json={"session_id": "saved-practice"})).status_code == 200
-        assert (await replacement.post("/api/practice/recover", json={"code": code})).status_code == 404
+        assert (await replacement.get("/api/practice/saved-practice")).status_code == 401
         with practice_store.database() as connection:
             assert connection.execute("SELECT count(*) FROM practice_sessions").fetchone()[0] == 1
             assert connection.execute("SELECT count(*) FROM practice_recovery").fetchone()[0] == 0
@@ -49,8 +48,9 @@ def test_retention_blocks_access_at_cutoff_and_cascades(monkeypatch):
     monkeypatch.setenv("TUTOR_RETENTION_DAYS", "1")
     assert practice_store.save("guest:expired", None, {"round_id": "r", "asked_ids": [], "phase": "question"},
                                None, "turn", {"replay": True})
-    digest = practice_store.pseudonym(practice_store.issue_recovery("guest:expired"))
+    digest = practice_store.pseudonym("previously issued code")
     with practice_store.database() as connection:
+        connection.execute("INSERT INTO practice_recovery(digest, session_id) VALUES (?, ?)", (digest, "guest:expired"))
         connection.execute("UPDATE practice_sessions SET updated_at=datetime('now', '-1 day')")
     assert practice_store.recovery_owner(digest) is None
     assert practice_store.snapshot("guest:expired") == (None, None)
@@ -108,7 +108,6 @@ def test_existing_schema_migrates_in_place():
         old.execute("INSERT INTO practice_sessions(id, learner_id, revision, progress) VALUES (?, ?, ?, ?)",
                     ("guest:existing", "participant", "saved-revision", "{}"))
     assert practice_store.snapshot("guest:existing") == ("saved-revision", {})
-    code = practice_store.issue_recovery("guest:existing")
-    assert practice_store.recovery_owner(practice_store.pseudonym(code)) == "guest:existing"
     with practice_store.database() as migrated:
+        assert migrated.execute("SELECT count(*) FROM practice_recovery").fetchone()[0] == 0
         assert migrated.execute("PRAGMA user_version").fetchone()[0] == 3

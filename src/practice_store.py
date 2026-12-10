@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-from secrets import token_urlsafe
 from uuid import uuid4
 
 from src.config import BASE_DIR
@@ -230,18 +229,6 @@ def purge_expired():
     with database() as connection:
         return connection.execute("DELETE FROM practice_sessions WHERE updated_at <= datetime('now', ?)",
                                   (retention_window(),)).rowcount
-
-
-def issue_recovery(session_id):
-    code = token_urlsafe(32)
-    with database() as connection:
-        result = connection.execute(
-            """INSERT INTO practice_recovery(digest, session_id)
-               SELECT ?, id FROM practice_sessions WHERE id=? AND updated_at > datetime('now', ?)
-               ON CONFLICT(session_id) DO UPDATE SET digest=excluded.digest""",
-            (pseudonym(code), session_id, retention_window()),
-        )
-    return code if result.rowcount else None
 
 
 def recovery_owner(digest):

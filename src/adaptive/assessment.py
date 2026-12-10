@@ -7,11 +7,12 @@ from asyncio import timeout
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config import GROQ_GRADER_MODEL, get_async_llm_client
+from src.presentation import Language, prose_language
 from src.rubric import Level, ShortText, transcript_quote, weighted_score
 from src.vectorstore.playbook import load_playbook
 from src.vectorstore.relevance import supporting_sources
 
-PROMPT_VERSION = "adaptive-assessor-1"
+PROMPT_VERSION = "adaptive-assessor-2"
 ANCHORS = {
     "Discovery": (
         "Makes no discovery effort", "Asks a generic question", "Asks a relevant context question",
@@ -106,15 +107,21 @@ def package(review, events, scenario, model):
     }
 
 
-async def assess(scenario, events, metrics):
+async def assess(scenario, events, metrics, language: Language = "en"):
     transcript = [{key: event[key] for key in ("ordinal", "kind", "content")}
                   for event in events if event["kind"] in ("buyer", "learner")]
     if not any(event["kind"] == "learner" for event in transcript):
+        zh = language == "zh"
         review = Review(
-            overall="You ended the conversation before giving a response, so there’s no sales evidence to assess.",
-            strength="", missed_opportunity="", recommendation="On your next attempt, start with one question about the buyer’s objection.",
-            next_objective="Ask a focused question and listen to the answer.",
-            criteria=[Criterion(name=name, level=None, reason="No learner response was available.", evidence=[]) for name in ANCHORS],
+            overall="对话在你作出回答前就结束了，暂时没有足够的信息来评估你的表现。"
+                    if zh else "You ended the conversation before giving a response, so there’s no sales evidence to assess.",
+            strength="", missed_opportunity="",
+            recommendation="下次先针对客户的异议提一个问题。"
+                           if zh else "On your next attempt, start with one question about the buyer’s objection.",
+            next_objective="问一个聚焦的问题，并认真听客户的回答。"
+                           if zh else "Ask a focused question and listen to the answer.",
+            criteria=[Criterion(name=name, level=None, reason="你还没有回答。" if zh else "No learner response was available.",
+                                evidence=[]) for name in ANCHORS],
             moments=[],
         )
         return package(review, transcript, scenario, None)
@@ -139,7 +146,8 @@ async def assess(scenario, events, metrics):
                     "learner quotations and their ordinals. Use up to two exact moments and give one actionable recommendation. "
                     "Keep overall, strength, missed opportunity, recommendation and next objective short and personalised. "
                     "You may use a directly relevant playbook sentence verbatim in the recommendation. "
-                    "Return a single JSON object following this schema without markdown: " + json.dumps(Review.model_json_schema())
+                    "Return a single JSON object following this schema without markdown: "
+                    + json.dumps(Review.model_json_schema()) + prose_language(language)
                 )},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ],

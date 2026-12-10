@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 RUBRIC_VERSION = "1.0"
-GRADING_PROMPT_VERSION = "guided-4"
+GRADING_PROMPT_VERSION = "guided-5"
 ANCHORS = {
     "acknowledgement": (
         "Ignores or dismisses the concern.",

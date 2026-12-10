@@ -10,6 +10,7 @@ from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitE
 
 from src import practice_store
 from src.adaptive import service as adaptive_service, store as adaptive_store
+from src.presentation import AvatarId, Language, voice_for
 from src.telemetry import emit as telemetry
 from src.speech import SpeechBatch, speak
 from src.tutor import TurnAction, choose_action, practice_state_key, tutor_events
@@ -51,6 +52,8 @@ async def turn_events(
     expected_practice: str | None = None,
     ignore_saved_practice: bool = False,
     adaptive: adaptive_service.Command | None = None,
+    language: Language = "en",
+    avatar_id: AvatarId | None = None,
 ):
     global active_turns
     trace = uuid4().hex
@@ -65,7 +68,7 @@ async def turn_events(
     output: asyncio.Queue = asyncio.Queue(maxsize=96)
     metrics: dict = {"turn_started": started}
     wall_started = time()
-    context = {}
+    context = {"language": language}
     route = "RAG"
     media_tags = {}
 
@@ -73,12 +76,15 @@ async def turn_events(
         nonlocal route
         speech_input: asyncio.Queue = asyncio.Queue(maxsize=64)
         speech = None
-        batch = SpeechBatch()
+        batch = SpeechBatch(language)
 
         def start_speech():
             nonlocal speech
             if audio and speech is None:
-                speech = asyncio.create_task(speak(speech_input, output.put, metrics, video_audio=video_audio))
+                speech = asyncio.create_task(speak(
+                    speech_input, output.put, metrics, video_audio=video_audio,
+                    language=language, voice_id=voice_for(language, avatar_id),
+                ))
 
         def offer_speech(text):
             if not speech or speech.done():
@@ -113,7 +119,7 @@ async def turn_events(
                 context.update(adaptive_conversation=adaptive.conversation_id, action=adaptive.operation)
                 if adaptive.operation == "assess":
                     await output.put({"type": "evaluating"})
-                public, reply = await adaptive_service.run(session_id, adaptive, turn_id, query, metrics, canceled)
+                public, reply = await adaptive_service.run(session_id, adaptive, turn_id, query, metrics, canceled, language)
                 media_tags["revision"] = public["revision"]
                 context.update(adaptive_difficulty=public["difficulty"], scenario=public["scenario"]["id"],
                                adaptive_termination=public["termination"])
@@ -129,13 +135,13 @@ async def turn_events(
             replay = durable[0] if durable else app_state.get_replay(session_id, turn_id)
             if replay:
                 previous_action, previous_query, result = replay
-                if (action, query) != (previous_action, previous_query):
+                if (action, query, language) != (previous_action, previous_query, result.get("language", "en")):
                     raise TurnConflict()
                 route = result["route"]
                 metrics["replayed"] = True
                 await publish_text(result["text"])
             else:
-                result = {"text": "", "explanation": None, "quiz": None}
+                result = {"text": "", "explanation": None, "quiz": None, "language": language}
                 revision, previous_progress = app_state.practice_snapshot(session_id)
                 next_progress = previous_progress
                 attempt = None
@@ -152,7 +158,7 @@ async def turn_events(
                 if previous_progress and resolved_action != "ask":
                     context.update(round=previous_progress.round_id, scenario=previous_progress.active_id,
                                    attempt=previous_progress.attempt_number, action=resolved_action)
-                async with aclosing(tutor_events(query, resolved_action, next_progress, history, metrics)) as events:
+                async with aclosing(tutor_events(query, resolved_action, next_progress, history, metrics, language)) as events:
                     async for event in events:
                         match event["type"]:
                             case "chunk":

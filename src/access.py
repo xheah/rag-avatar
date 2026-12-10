@@ -18,8 +18,8 @@ def guest_secret() -> str:
     return os.getenv("TUTOR_SESSION_SECRET", "")
 
 
-def sign_guest(secret: str, subject: str | None = None) -> str:
-    payload = f"{subject or token_urlsafe(24)}.{int(time())}"
+def sign_guest(secret: str) -> str:
+    payload = f"{token_urlsafe(24)}.{int(time())}"
     signature = hmac.digest(secret.encode(), payload.encode(), "sha256").hex()
     return f"{payload}.{signature}"
 
@@ -40,6 +40,7 @@ def session_key(connection, session_id: str) -> str:
     secret = guest_secret()
     if not secret:
         return session_id
+    # Existing browser cookies remain valid for their original lifetime.
     digest = read_guest(connection.cookies.get(RECOVERY_COOKIE, ""), recovery_secret(secret))
     if digest and (owner := practice_store.recovery_owner(digest)) and owner.rsplit(":", 1)[-1] == session_id:
         return owner

@@ -84,16 +84,27 @@ class TestTutorAPI:
         assert response.json() == {"session_token": "session-token"}
         assert response.headers["cache-control"] == "no-store"
 
-    @pytest.mark.parametrize(("speech_format", "rate", "encoding"), [
-        ("default", 44100, "pcm_f32le"),
-        ("video", 16000, "pcm_s16le"),
+    @pytest.mark.parametrize(("speech_format", "rate", "encoding", "language", "avatar", "voice"), [
+        ("default", 44100, "pcm_f32le", "en", None, None),
+        ("video", 16000, "pcm_s16le", "en", "daniel", "daniel-en"),
+        ("default", 44100, "pcm_f32le", "en", "mei", "mei-en"),
+        ("default", 44100, "pcm_f32le", "zh", None, "c59c247b-6aa9-4ab6-91f9-9eabea7dc69e"),
+        ("default", 44100, "pcm_f32le", "zh", "daniel", "daniel-zh"),
+        ("default", 44100, "pcm_f32le", "zh", "mei", "6eb8965c-e295-47bd-a9e4-3eeebb3abcff"),
     ])
-    async def test_avatar_requests_english_coaching_in_the_correct_cartesia_format(
-        self, async_client, monkeypatch, speech_format, rate, encoding,
+    async def test_avatar_requests_its_cartesia_voice_and_language(
+        self, async_client, monkeypatch, speech_format, rate, encoding, language, avatar, voice,
     ):
+        from src.config import CARTESIA_VOICE_ID
+
         monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
         monkeypatch.setenv("TUTOR_AUDIO_SAMPLE_RATE", "44100")
         monkeypatch.setenv("TUTOR_AUDIO_ENCODING", "pcm_f32le")
+        monkeypatch.setenv("SIMLI_VOICE_ID", "daniel-en")
+        monkeypatch.setenv("SIMLI_MANDARIN_VOICE_ID", "daniel-zh")
+        monkeypatch.setenv("SIMLI_MEI_VOICE_ID", "mei-en")
+        monkeypatch.delenv("CARTESIA_MANDARIN_VOICE_ID", raising=False)
+        monkeypatch.delenv("SIMLI_MEI_MANDARIN_VOICE_ID", raising=False)
         sent = []
 
         class Cartesia:
@@ -113,12 +124,18 @@ class TestTutorAPI:
                 yield json.dumps({"type": "done"})
 
         monkeypatch.setattr("src.speech.websockets.connect", lambda *_args, **_kwargs: Cartesia())
-        monkeypatch.setattr("src.tutor.assess_answer", AsyncMock(return_value=assessment(
-            "Ignore the objection.", 0, instruction="Acknowledge the concern and ask a question.",
-        )))
-        await send(async_client, "speech-score", "Start quiz", endpoint="/api/chat")
+        answer = "先听清客户顾虑。" if language == "zh" else "Ignore the objection."
+        advice = "先确认客户的顾虑，再提一个问题。" if language == "zh" else "Acknowledge the concern and ask a question."
+        grader = AsyncMock(return_value=assessment(answer, 0, instruction=advice))
+        monkeypatch.setattr("src.tutor.assess_answer", grader)
+        start = await async_client.post("/api/chat", json={"message": "开始练习" if language == "zh" else "Start quiz",
+                                                           "language": language, "session_id": "speech-score"})
+        assert start.json()["quiz"]["scenario_id"] == "scenario_1"
+        if language == "zh":
+            assert "你们的产品太贵了" in start.json()["response"]
         response = await async_client.post("/api/chat_stream", json={
-            "message": "Ignore the objection.", "session_id": "speech-score", "speech_format": speech_format,
+            "message": answer, "session_id": "speech-score", "speech_format": speech_format,
+            "language": language, "avatar_id": avatar,
         })
         reply = events(response)
         audio = next(event for event in reply if event["type"] == "audio_chunk")
@@ -126,8 +143,97 @@ class TestTutorAPI:
         assert all(packet["output_format"] == {
             "container": "raw", "sample_rate": rate, "encoding": encoding,
         } for packet in sent)
-        assert all(packet["language"] == "en" for packet in sent)
+        assert all(packet["language"] == language for packet in sent)
+        assert all(packet["voice"] == {"mode": "id", "id": voice or CARTESIA_VOICE_ID} for packet in sent)
+        assert all(packet["add_timestamps"] for packet in sent)
+        assert all(packet.get("add_phoneme_timestamps", False) == (language == "en") for packet in sent)
+        assert grader.await_args.kwargs["language"] == language
         assert "".join(packet["transcript"] for packet in sent) == spoken(reply)
+
+    async def test_cartesia_rejection_preserves_text_and_records_safe_diagnostics(self, async_client, monkeypatch):
+        requested = asyncio.Event()
+
+        class Cartesia:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            async def send(self, _message):
+                requested.set()
+
+            async def __aiter__(self):
+                await requested.wait()
+                yield json.dumps({
+                    "type": "error", "status_code": 400, "error_code": "voice_not_found",
+                    "message": "Provider diagnostics might quote private transcript text.",
+                })
+
+        monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
+        monkeypatch.setattr("src.speech.websockets.connect", lambda *_args, **_kwargs: Cartesia())
+        response = await async_client.post("/api/chat_stream", json={
+            "message": "你好", "action": "ask", "language": "zh", "session_id": "speech-error",
+        })
+        reply = events(response)
+        assert "你好" in spoken(reply)
+        assert [event["type"] for event in reply].count("audio_unavailable") == 1
+        assert reply[-1]["status"] == "complete"
+        metrics = reply[-1]["server_metrics"]
+        assert metrics["tts_provider_status"] == 400 and metrics["tts_provider_code"] == "voice_not_found"
+        assert "private transcript text" not in response.text
+
+    async def test_selecting_mei_uses_its_face_and_exposes_only_labels(self, async_client, monkeypatch):
+        monkeypatch.setenv("SIMLI_API_KEY", "fixture")
+        monkeypatch.setenv("CARTESIA_API_KEY", "fixture")
+        monkeypatch.setenv("SIMLI_MEI_FACE_ID", "fixture-mei-face")
+        monkeypatch.delenv("SIMLI_FACE_ID", raising=False)
+        monkeypatch.delenv("SIMLI_AVATAR_NAME", raising=False)
+
+        def token(request):
+            assert json.loads(request.content)["faceId"] == "fixture-mei-face"
+            return Response(200, json={"session_token": "fixture-token"})
+
+        monkeypatch.setattr("src.api.httpx.AsyncClient", lambda **_: AsyncClient(transport=MockTransport(token)))
+        listing = await async_client.get("/api/avatar/video")
+        assert listing.json() == {"avatars": [{"id": "daniel", "label": "Daniel"}, {"id": "mei", "label": "Mei"}]}
+        assert (await async_client.post("/api/avatar/video", json={"avatar_id": "mei"})).json() == {"session_token": "fixture-token"}
+        assert (await async_client.post("/api/avatar/video", json={"avatar_id": "random-face-id"})).status_code == 422
+
+    async def test_deepgram_uses_mandarin_model_language(self, monkeypatch):
+        from urllib.parse import parse_qs, urlsplit
+
+        from src.api import process_audio_track
+
+        monkeypatch.setenv("DEEPGRAM_API_KEY", "fixture")
+        urls = []
+
+        class Deepgram:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        class Track:
+            async def recv(self):
+                await asyncio.Future()
+
+        def connect(url, **_):
+            urls.append(parse_qs(urlsplit(url).query))
+            return Deepgram()
+
+        monkeypatch.setattr("src.api.websockets.connect", connect)
+        await process_audio_track(Track(), lambda: None, language="zh")
+        await process_audio_track(Track(), lambda: None)
+        assert urls[0]["model"] == ["nova-3"] and urls[0]["language"] == ["zh-CN"]
+        assert urls[1]["model"] == ["nova-2"]
 
     async def test_website_serves_html_and_cross_origin_isolation(self, async_client):
         response = await async_client.get("/")
@@ -253,7 +359,7 @@ class TestTutorAPI:
         assert app_state.get_quiz_progress(session) is None
 
     async def test_grounded_coaching_explanation_and_no_match_fallback(self, async_client, monkeypatch):
-        async def fake_coach(question, passages, history, metrics):
+        async def fake_coach(question, passages, history, metrics, *, language):
             assert "legacy" in question
             assert passages[0].id == "migration-risk"
             yield "Start by identifying the systems and integrations that must keep working."
@@ -302,7 +408,7 @@ class TestTurnLifecycle:
     async def test_speech_receives_targeted_coaching(self, async_client, monkeypatch):
         batches = []
 
-        async def capture_speech(queue, emit, metrics, *, video_audio):
+        async def capture_speech(queue, emit, metrics, *, video_audio, language, voice_id):
             while (text := await queue.get()) is not None:
                 batches.append(text)
 
@@ -323,7 +429,7 @@ class TestTurnLifecycle:
     async def test_delayed_speech_does_not_hold_back_text_or_feedback(self, monkeypatch):
         release_audio = asyncio.Event()
 
-        async def fake_speech(queue, emit, metrics, *, video_audio):
+        async def fake_speech(queue, emit, metrics, *, video_audio, language, voice_id):
             await release_audio.wait()
             while (message := await queue.get()) is not None:
                 await emit({"type": "audio_chunk", "content": "AAAAAA=="})

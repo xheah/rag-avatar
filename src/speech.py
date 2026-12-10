@@ -9,15 +9,22 @@ from uuid import uuid4
 
 import websockets
 
-from src.config import CARTESIA_MODEL, CARTESIA_VOICE_ID
+from src.config import CARTESIA_MODEL
+from src.presentation import Language, voice_for
 
 logger = logging.getLogger(__name__)
-SENTENCE = re.compile(r"[.!?](?:\s|$)|\n")
+SENTENCE = re.compile(r"[.!?](?:\s|$)|[。！？\n]")
 SCORE_PREFIX = re.compile(r"^(\s*Score:\s*)(\d{1,3})%", re.IGNORECASE)
+PROVIDER_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+class CartesiaResponseError(RuntimeError):
+    """Cartesia rejected a generation on an open socket."""
 
 
 class SpeechBatch:
-    def __init__(self):
+    def __init__(self, language: Language = "en"):
+        self.language = language
         self.pending = ""
         self.started = False
 
@@ -30,6 +37,8 @@ class SpeechBatch:
                 end = sentence.end()
             elif len(self.pending) >= limit:
                 end = self.pending.rfind(" ", 0, limit + 1) + 1
+                if not end and self.language == "zh":
+                    end = limit
                 if not end:
                     break
             else:
@@ -41,7 +50,10 @@ class SpeechBatch:
                 yield ready
 
 
-async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: bool = False):
+async def speak(
+    text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: bool = False,
+    language: Language = "en", voice_id: str | None = None,
+):
     key = os.getenv("CARTESIA_API_KEY")
     if not key:
         metrics["tts_fallback"] = "missing_key"
@@ -56,6 +68,11 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
         await emit({"type": "audio_unavailable"})
         return
     metrics["tts_model"] = CARTESIA_MODEL
+    voice_id = voice_id or voice_for(language, None)
+    # The avatar can animate from PCM when Mandarin word timings are requested.
+    timing = {"add_timestamps": True}
+    if language == "en":
+        timing["add_phoneme_timestamps"] = True
     context_id = str(uuid4())
     connect_start = perf_counter()
     sent_at = None
@@ -80,10 +97,10 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
                     )
                     await socket.send(json.dumps({
                         "context_id": context_id, "model_id": CARTESIA_MODEL, "transcript": transcript,
-                        "language": "en",
-                        "voice": {"mode": "id", "id": CARTESIA_VOICE_ID},
+                        "language": language,
+                        "voice": {"mode": "id", "id": voice_id},
                         "output_format": {"container": "raw", "encoding": encoding, "sample_rate": sample_rate},
-                        "add_phoneme_timestamps": True, "add_timestamps": True, "continue": batch is not None,
+                        **timing, "continue": batch is not None,
                     }))
                     if batch is None:
                         return
@@ -112,7 +129,12 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
                             synthesis_finished = True
                             return
                         case "error":
-                            raise RuntimeError("Speech provider returned an error")
+                            code, status = event.get("error_code"), event.get("status_code")
+                            if isinstance(code, str) and PROVIDER_ERROR_CODE.fullmatch(code):
+                                metrics["tts_provider_code"] = code
+                            if type(status) is int and 400 <= status < 600:
+                                metrics["tts_provider_status"] = status
+                            raise CartesiaResponseError()
 
             sender, receiver = asyncio.create_task(send()), asyncio.create_task(receive())
             try:
@@ -139,5 +161,8 @@ async def speak(text_queue: asyncio.Queue, emit, metrics: dict, *, video_audio: 
                 await emit({"type": "audio_unavailable"})
     except Exception as error:
         metrics["tts_fallback"] = type(error).__name__
-        logger.warning("Speech synthesis stopped: %s", type(error).__name__)
+        logger.warning(
+            "Speech synthesis stopped: %s language=%s provider_status=%s provider_code=%s",
+            type(error).__name__, language, metrics.get("tts_provider_status"), metrics.get("tts_provider_code"),
+        )
         await emit({"type": "audio_unavailable"})

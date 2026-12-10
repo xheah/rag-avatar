@@ -4,6 +4,8 @@ const TOKEN_TIMEOUT_MS = 8000;
 // Simli gives each attempt 15 seconds, with a short backoff before the first retry.
 const STREAM_TIMEOUT_MS = 35000;
 const VIDEO_UNAVAILABLE = 'Video avatar disconnected. The animated avatar is ready.';
+const AVATAR_KEY = 'sales-tutor-video-avatar';
+const DEFAULT_AVATAR = 'daniel';
 
 function startupMessage(error) {
   const reason = error instanceof Error ? error.message : String(error);
@@ -40,6 +42,8 @@ export function useVideoAvatar(reportEvent) {
   const [mode, setMode] = useState('rive');
   const [notice, setNotice] = useState('');
   const [needsPlay, setNeedsPlay] = useState(false);
+  const [profileId, setProfileId] = useState(() => localStorage.getItem(AVATAR_KEY) || DEFAULT_AVATAR);
+  const [profiles, setProfiles] = useState([]);
 
   const close = useCallback((session, message = '') => {
     if (current.current !== session) return;
@@ -97,15 +101,12 @@ export function useVideoAvatar(reportEvent) {
     }
   };
 
-  const toggle = async () => {
-    if (current.current) {
-      close(current.current);
-      return;
-    }
+  const connect = async selected => {
     const session = {
       controller: new AbortController(),
       video: video.current,
       audio: audio.current,
+      profileId: selected,
       ready: false,
       onLost: null,
     };
@@ -119,7 +120,11 @@ export function useVideoAvatar(reportEvent) {
     let token;
     session.timeout = setTimeout(() => fail('The request for a Simli session timed out.'), TOKEN_TIMEOUT_MS);
     try {
-      const response = await fetch('/api/avatar/video', { method: 'POST', signal: session.controller.signal });
+      const response = await fetch('/api/avatar/video', {
+        method: 'POST', signal: session.controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatar_id: selected }),
+      });
       if (response.status === 503) {
         fail('Video isn’t configured for this workspace. The animated avatar is ready.');
         return;
@@ -167,5 +172,32 @@ export function useVideoAvatar(reportEvent) {
     }
   };
 
-  return { current, video, audio, mode, notice, toggle, needsPlay, playVideo };
+  const toggle = () => {
+    if (current.current) close(current.current);
+    else void connect(profileId);
+  };
+
+  const selectProfile = selected => {
+    if (selected === profileId || !profiles.some(profile => profile.id === selected)) return;
+    setProfileId(selected);
+    localStorage.setItem(AVATAR_KEY, selected);
+    if (current.current) {
+      close(current.current);
+      void connect(selected);
+    }
+  };
+
+  const loadProfiles = async () => {
+    if (profiles.length) return;
+    try {
+      const response = await fetch('/api/avatar/video');
+      if (!response.ok) return;
+      const { avatars } = await response.json();
+      if (Array.isArray(avatars)) setProfiles(avatars);
+    } catch {
+      // The established Animated and Photorealistic controls still work.
+    }
+  };
+
+  return { current, video, audio, mode, notice, toggle, needsPlay, playVideo, profileId, profiles, selectProfile, loadProfiles };
 }

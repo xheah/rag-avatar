@@ -14,15 +14,10 @@ export async function practiceRequest(path, body, signal) {
   });
   if (response.ok) return response.json();
   const error = await response.json().catch(() => null);
-  throw new Error(typeof error?.detail === 'string' ? error.detail : 'Practice data is unavailable. Try again.');
+  throw new Error(typeof error?.detail === 'string' ? error.detail : 'Couldn’t load the conversation. Try again.');
 }
 
-export function openRecoveredSession(sessionId) {
-  localStorage.setItem(SESSION_KEY, sessionId);
-  window.location.reload();
-}
-
-export function usePracticeSession({ activeReply, clearPending, setQuiz, setLine }) {
+export function usePracticeSession({ activeReply, clearPending, setQuiz, setLine, language }) {
   const [previousSession] = useState(() => localStorage.getItem(SESSION_KEY));
   const [sessionId] = useState(() => previousSession || newId());
   const [storedAttempts, setStoredAttempts] = useState([]);
@@ -30,10 +25,10 @@ export function usePracticeSession({ activeReply, clearPending, setQuiz, setLine
   const restoreVersion = useRef(0);
   const practiceState = useRef(null);
 
-  const restorePractice = useCallback(async ({ signal, historyOnly = false } = {}) => {
+  const restorePractice = useCallback(async ({ signal, historyOnly = false, updateCaption = true, locale = language } = {}) => {
     const version = restoreVersion.current;
     try {
-      const response = await fetch(`/api/practice/${sessionId}`, { signal });
+      const response = await fetch(`/api/practice/${sessionId}${locale === 'zh' ? '?language=zh' : ''}`, { signal });
       if (!response.ok) return;
       const saved = await response.json();
       if (signal?.aborted || version !== restoreVersion.current || activeReply.current || clearPending.current) return;
@@ -47,11 +42,11 @@ export function usePracticeSession({ activeReply, clearPending, setQuiz, setLine
       setQuiz(saved.quiz);
       const restoredLine = saved.quiz?.phase === 'question' ? saved.quiz.scenario
         : saved.attempts.find(attempt => attempt.id === saved.quiz?.attempt_id)?.coaching;
-      if (restoredLine) setLine({ speaker: 'Nathan', text: restoredLine });
+      if (restoredLine && updateCaption) setLine({ speaker: 'Nathan', text: restoredLine, language: locale });
     } catch {
       // Keep the loaded conversation if restoration is unavailable.
     }
-  }, [sessionId, activeReply, clearPending, setQuiz, setLine]);
+  }, [sessionId, activeReply, clearPending, setQuiz, setLine, language]);
 
   useEffect(() => {
     if (!previousSession) return;

@@ -181,11 +181,15 @@ function makeFakeStream(extraEvents = []) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function setupFetch(extraEvents = [], videoToken = null) {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation((url = '') => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((url = '', options) => {
     if (url.includes('/api/chat_stream'))
       return Promise.resolve(makeFakeStream(extraEvents));
     if (url.includes('/api/clear'))
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ status: 'cleared' }) });
+    if (url === '/api/avatar/video' && options?.method !== 'POST')
+      return Promise.resolve({ ok: true, json: async () => ({
+        avatars: [{ id: 'daniel', label: 'Daniel' }, { id: 'mei', label: 'Mei' }],
+      }) });
     if (url === '/api/avatar/video')
       return Promise.resolve(videoToken
         ? { ok: true, json: async () => ({ session_token: videoToken }) }
@@ -205,6 +209,29 @@ function openCallSettings() {
 }
 
 describe('Video avatar', () => {
+  it('reconnects Simli with the chosen face and includes it in the next Mandarin reply', async () => {
+    const fetchSpy = setupFetch([{ type: 'chunk', format: 'text', content: '你好。' }], 'short-lived-token');
+    const App = await importApp();
+    render(<App />);
+    await act(async () => { openCallSettings(); fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })); });
+    const first = simli.client;
+    openCallSettings();
+    const avatars = await screen.findByLabelText('Video avatar');
+    await act(async () => fireEvent.change(avatars, { target: { value: 'mei' } }));
+    expect(first.stop).toHaveBeenCalledOnce();
+    expect(simli.client).not.toBe(first);
+    first.events.stop();
+    expect(screen.getByRole('button', { name: 'Photorealistic' })).toHaveAttribute('aria-pressed', 'true');
+    const requests = fetchSpy.mock.calls.filter(([url, request]) => url === '/api/avatar/video' && request?.method === 'POST');
+    expect(requests.map(([, request]) => JSON.parse(request.body).avatar_id)).toEqual(['daniel', 'mei']);
+    fireEvent.change(screen.getByLabelText('Conversation language'), { target: { value: 'zh' } });
+    expect(localStorage.getItem('sales-tutor-video-avatar')).toBe('mei');
+    expect(localStorage.getItem('sales-tutor-language')).toBe('zh');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '开始练习' })));
+    const [, request] = fetchSpy.mock.calls.find(([url]) => url === '/api/chat_stream');
+    expect(JSON.parse(request.body)).toMatchObject({ language: 'zh', avatar_id: 'mei' });
+  });
+
   it('uses Simli for sync and plays the original audio locally, including after a disconnect', async () => {
     const samples = new Float32Array(441).fill(0.25);
     const fetchSpy = setupFetch([
@@ -359,6 +386,8 @@ beforeEach(() => {
   audioSources.length = 0;
   localStorage.removeItem('sales-tutor-theme');
   localStorage.removeItem('sales-tutor-spoken-replies');
+  localStorage.removeItem('sales-tutor-language');
+  localStorage.removeItem('sales-tutor-video-avatar');
   localStorage.removeItem('sales-tutor-practice-session');
   if (typeof Element !== 'undefined') {
     Element.prototype.scrollIntoView = () => {};
@@ -443,11 +472,28 @@ describe('App — rendering', () => {
     expect(screen.getByRole('button', { name: 'Turn mic on' })).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('reconnects an open microphone when the conversation language changes', async () => {
+    const fetchSpy = setupFetch();
+    const App = await importApp();
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn mic on' })));
+    const offers = () => fetchSpy.mock.calls
+      .filter(([url]) => url === '/api/offer').map(([, request]) => JSON.parse(request.body).language);
+    await waitFor(() => expect(offers()).toEqual(['en']));
+    const previousPeer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+    await act(async () => {
+      openCallSettings();
+      fireEvent.change(screen.getByLabelText('Conversation language'), { target: { value: 'zh' } });
+    });
+    await waitFor(() => expect(offers()).toEqual(['en', 'zh']));
+    expect(previousPeer.close).toHaveBeenCalledOnce();
+  });
+
   it('renders a clear / history button', async () => {
     setupFetch();
     const App = await importApp();
     await act(async () => { render(<App />); });
-    openCallSettings();
+    await act(async () => openCallSettings());
     expect(screen.getByRole('button', { name: 'Clear chat' })).toBeInTheDocument();
   });
 });

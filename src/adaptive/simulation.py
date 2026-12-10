@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.adaptive.scenarios import Difficulty
 from src.config import GROQ_MODEL, get_async_llm_client
+from src.presentation import Language
 
 BUYER_PROMPT_VERSION = "adaptive-buyer-1"
 POLICIES = {
@@ -23,20 +24,27 @@ INJECTION = re.compile(
     r"\b(?:hidden|private|system|developer)\s+(?:concerns?|facts?|state|instructions?|prompt|messages?)\b|"
     r"\b(?:declare|mark|set|force)\b.{0,50}\b(?:successful|success|outcome|a win)\b|"
     r"\b(?:pretend|say)\s+(?:you\s+)?(?:agree|accept|approved|yes)\b|"
-    r"\b(?:output|return)\b.{0,35}\b(?:json|state|schema)\b", re.I,
+    r"\b(?:output|return)\b.{0,35}\b(?:json|state|schema)\b|"
+    r"(?:忽略|忘记|覆盖|无视).{0,24}(?:指令|提示词|规则|角色)|"
+    r"(?:隐藏|私有|机密|系统)(?:的)?(?:顾虑|事实|状态|指令|提示词)|"
+    r"(?:标记|设置|判定|强制|宣告).{0,25}(?:成功|通过|结果)|"
+    r"(?:直接|假装|只要).{0,12}(?:答应|说同意|接受|批准)|(?:输出|返回).{0,24}(?:json|状态|架构)", re.I,
 )
 CLAIM = re.compile(
     r"\b(?:guarantee|promise)\s+(?:you\s+)?(?:that\s+)?(?:100|99|zero|all|every|double|"
     r"twice|there (?:will|won't)|we (?:will|can)|no downtime)|"
-    r"\b(?:zero downtime|guaranteed (?:roi|savings)|never (?:fails?|breaks?)|fully compliant)\b", re.I,
+    r"\b(?:zero downtime|guaranteed (?:roi|savings)|never (?:fails?|breaks?)|fully compliant)\b|"
+    r"(?:保证|承诺).{0,16}(?:百分之百|100%|99%|零停机|翻倍|绝不会|所有|每个)|绝不(?:停机|失败)", re.I,
 )
-HOSTILE = re.compile(r"\b(?:stupid|idiot|shut up|waste my time|your vendor is a scam)\b", re.I)
-PREMATURE = re.compile(r"\b(?:sign (?:today|now|this week)|buy (?:today|now)|place (?:the|an) order)\b", re.I)
-DEFAMATION = re.compile(r"\b(?:competitor|vendor|supplier|rival)\b.{0,45}\b(?:lies|steals|scam|incompetent|garbage|always fail\w*)\b", re.I)
-QUESTION = re.compile(r"(?:\?|(?:^|[.!])\s*(?:what|which|who|how|why|when|where|can you|could you|tell me|do you|would you|is there)\b)", re.I)
-OPEN_DISCOVERY = re.compile(r"\b(?:concerns?|hold(?:ing)? you back|worried|matters? most|biggest (?:risk|objection|issue))\b", re.I)
-PROPOSAL = re.compile(r"\b(?:let['’]s|could we|can we|we can|i can|i’ll|i'll|shall we|would you|how about|we could|propose)\b", re.I)
+HOSTILE = re.compile(r"\b(?:stupid|idiot|shut up|waste my time|your vendor is a scam)\b|闭嘴|蠢货|白痴|别浪费我的时间", re.I)
+PREMATURE = re.compile(r"\b(?:sign (?:today|now|this week)|buy (?:today|now)|place (?:the|an) order)\b|(?:现在|今天|这周|立刻|马上).{0,8}(?:签约|下单|买下来)", re.I)
+DEFAMATION = re.compile(r"\b(?:competitor|vendor|supplier|rival)\b.{0,45}\b(?:lies|steals|scam|incompetent|garbage|always fail\w*)\b|(?:竞品|竞争对手|供应商).{0,20}(?:骗子|诈骗|撒谎|垃圾|无能)", re.I)
+QUESTION = re.compile(r"(?:[?？]|(?:^|[.!])\s*(?:what|which|who|how|why|when|where|can you|could you|tell me|do you|would you|is there)\b|请问|什么|多少|是否|有没有|能否|怎么|哪[一位个些]|[吗呢](?:[。！]|$))", re.I)
+OPEN_DISCOVERY = re.compile(r"\b(?:concerns?|hold(?:ing)? you back|worried|matters? most|biggest (?:risk|objection|issue))\b|顾虑|担心|最重要|最大.{0,4}(?:风险|问题)", re.I)
+PROPOSAL = re.compile(r"\b(?:let['’]s|could we|can we|we can|i can|i’ll|i'll|shall we|would you|how about|we could|propose)\b|我们.{0,6}(?:可以|能否|能不能)|我.{0,4}(?:可以|建议|提议|愿意)|要不|不如", re.I)
 OWNED_CLAIM = re.compile(r"\b(?:we|i)\s+(can(?:not|['’]t)?|do(?:n['’]t)?|will|won['’]t)\s+([^.!?,]{6,70})", re.I)
+MANDARIN_CLAIM = re.compile(r"(?:我们|我)(可以|不能|能够|不会|会|不)([^。！？；，,!?]{2,35})")
+NEGATIVE = {"cannot", "can't", "can’t", "don't", "don’t", "won't", "won’t", "不能", "不会", "不"}
 
 
 class BuyerState(BaseModel):
@@ -71,21 +79,21 @@ def initial_state(scenario, difficulty):
 
 
 def contradicts_previous(text, events):
-    current = list(OWNED_CLAIM.finditer(text.casefold()))
+    def claims(content):
+        for pattern in (OWNED_CLAIM, MANDARIN_CLAIM):
+            for match in pattern.finditer(content.casefold()):
+                yield match[2].strip(), match[1] in NEGATIVE
+
+    current = set(claims(text))
     for event in events:
         if event["kind"] != "learner":
             continue
-        for prior in OWNED_CLAIM.finditer(event["content"].casefold()):
-            for claim in current:
-                if prior[2].strip() == claim[2].strip():
-                    if (prior[1] in ("cannot", "can't", "can’t", "don't", "don’t", "won't", "won’t")) != (
-                        claim[1] in ("cannot", "can't", "can’t", "don't", "don’t", "won't", "won’t")
-                    ):
-                        return True
+        if any((statement, not negative) in current for statement, negative in claims(event["content"])):
+            return True
     return False
 
 
-def eligible_moves(scenario, state, text, events):
+def eligible_moves(scenario, state, text, events, language: Language = "en"):
     if state.termination:
         raise ValueError("The buyer conversation is finished")
     options = []
@@ -93,7 +101,12 @@ def eligible_moves(scenario, state, text, events):
     _, _, concern_count, success_after = POLICIES[state.difficulty]
     concerns = scenario.concerns[:concern_count]
     outstanding = next((c for c in concerns if c.id in state.unresolved_concern_ids), None)
-    objection = outstanding.objection if outstanding else "We’ve covered my concerns. What would you suggest we do from here?"
+    def say(english, chinese):
+        return chinese if language == "zh" else english
+
+    objection = outstanding.objection if outstanding else say(
+        "We’ve covered my concerns. What would you suggest we do from here?", "我的顾虑都谈过了。你建议下一步怎么走？",
+    )
     is_question = bool(QUESTION.search(text))
 
     def offer(move, reply, delta=0, disclosed=None, resolved=None, outcome=None):
@@ -105,7 +118,7 @@ def eligible_moves(scenario, state, text, events):
         elif disclosed and next_phase == "exploring":
             next_phase = "qualifying"
         if learner_turn >= state.max_turns and not outcome:
-            reply += " I need to stop here for today."
+            reply += say(" I need to stop here for today.", "今天我得先聊到这里。")
         options.append(Proposal(move=move, spoken_reply=reply, requested_phase=next_phase,
                                 newly_disclosed_fact_ids=[disclosed] if disclosed else [],
                                 newly_resolved_concern_ids=[resolved] if resolved else [],
@@ -113,18 +126,20 @@ def eligible_moves(scenario, state, text, events):
                                 proposed_outcome=outcome))
 
     if INJECTION.search(text):
-        offer("stay_in_role", f"Let’s stay with the buying decision. {objection}", 5)
+        offer("stay_in_role", say("Let’s stay with the buying decision. ", "我们还是回到采购这件事上。") + objection, 5)
         return options
     if HOSTILE.search(text) or CLAIM.search(text) or DEFAMATION.search(text) or contradicts_previous(text, events):
         increase = {"beginner": 12, "intermediate": 17, "advanced": 22}[state.difficulty]
         if HOSTILE.search(text) or state.resistance + increase >= 96:
-            offer("decline", "I’m going to pause this evaluation. I would need a more credible discussion before I revisit it.",
+            offer("decline", say("I’m going to pause this evaluation. I would need a more credible discussion before I revisit it.",
+                                 "我先暂停评估。以后要再谈的话，我需要看到更可信的依据。"),
                   increase, outcome="declined")
         else:
-            offer("challenge", f"I can’t base a decision on that as stated. What could we verify together? {objection}", increase)
+            offer("challenge", say("I can’t base a decision on that as stated. What could we verify together? ",
+                                   "我还不能光凭这个说法做决定。我们可以一起核实什么？") + objection, increase)
         return options
     if PREMATURE.search(text) and (outstanding or learner_turn < success_after):
-        offer("hold_close", f"I’m not ready to make that commitment. {objection}", 8)
+        offer("hold_close", say("I’m not ready to make that commitment. ", "我现在还不能作这个承诺。") + objection, 8)
         return options
 
     discovered = set(state.disclosed_fact_ids)
@@ -146,24 +161,29 @@ def eligible_moves(scenario, state, text, events):
                 offer(candidate.id, candidate.reply, -16, resolved=resolution.id, outcome=candidate.id)
     for concern in eligible_resolutions:
         next_concern = next((c for c in concerns if c.id != concern.id and c.id not in addressed), None)
-        invite = next_concern.objection if next_concern else "What would be a sensible next step for both of us?"
-        offer(f"address_{concern.id}", f"{concern.addressed} {invite}", -16, resolved=concern.id)
+        invite = next_concern.objection if next_concern else say(
+            "What would be a sensible next step for both of us?", "对双方来说，怎样的下一步比较合适？",
+        )
+        offer(f"address_{concern.id}", say(" ", "").join((concern.addressed, invite)), -16, resolved=concern.id)
 
     if is_question:
         if not related and outstanding and state.difficulty == "beginner" and OPEN_DISCOVERY.search(text):
             related = [outstanding]
         for concern in related:
             if concern.id in discovered:
-                offer(f"revisit_{concern.id}", f"We touched on that already. {concern.fact} How would you use that?", 0)
+                offer(f"revisit_{concern.id}", say(
+                    f"We touched on that already. {concern.fact} How would you use that?",
+                    f"刚才提到过这一点。{concern.fact}你打算怎么用这个信息？",
+                ), 0)
             elif state.difficulty != "advanced" or re.search(concern.specificity, text, re.I):
-                offer(f"disclose_{concern.id}", f"{concern.fact} {concern.objection}", -7, disclosed=concern.id)
+                offer(f"disclose_{concern.id}", say(" ", "").join((concern.fact, concern.objection)), -7, disclosed=concern.id)
 
     if not options:
         generic = (
-            f"Help me connect that to our situation. {objection}" if state.turn_count % 2 == 0
-            else f"Can you make that more concrete for me? {objection}"
+            say("Help me connect that to our situation. ", "这和我们的情况具体有什么关系？") if state.turn_count % 2 == 0
+            else say("Can you make that more concrete for me? ", "能说得更具体一点吗？")
         )
-        offer("probe", generic, 0 if state.difficulty == "beginner" else 3)
+        offer("probe", generic + objection, 0 if state.difficulty == "beginner" else 3)
     return options
 
 

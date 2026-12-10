@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from src import practice_store
 from src.adaptive.scenarios import Scenario
 from src.adaptive.simulation import BuyerState
+from src.presentation import Language
 
 
 class Conflict(ValueError):
@@ -23,12 +24,13 @@ class Conversation:
     events: list[dict]
     assessment: dict | None
 
-    def public(self):
-        outcome = next((item.label for item in self.scenario.outcomes if item.id == self.state.outcome), None)
+    def public(self, language: Language = "en"):
+        scenario = self.scenario.localized(language)
+        outcome = next((item.label for item in scenario.outcomes if item.id == self.state.outcome), None)
         if self.state.outcome == "declined":
-            outcome = "The buyer declined to proceed"
+            outcome = "客户决定不再推进" if language == "zh" else "The buyer declined to proceed"
         return {
-            "id": self.id, "scenario": self.scenario.public(), "revision": self.revision,
+            "id": self.id, "scenario": scenario.public(), "revision": self.revision,
             "difficulty": self.state.difficulty, "termination": self.state.termination,
             "outcome": outcome, "events": [event for event in self.events if event["kind"] != "ended"],
             "assessment": self.assessment,

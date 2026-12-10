@@ -481,7 +481,7 @@
 
 .avatar-stage :where(button, summary, textarea, [tabindex]):focus-visible { outline-color: var(--stage-focus); }
 .stage-composer :where(button, textarea):focus-visible,
-.settings-menu :where(button):focus-visible { outline-color: var(--focus); }
+.settings-menu :where(button, select):focus-visible { outline-color: var(--focus); }
 
 .training-workspace .icon-button[data-tooltip] { position: relative; }
 .training-workspace .icon-button[data-tooltip]::after {
@@ -524,6 +524,22 @@
 }
 .settings-menu hr { inline-size: 100%; border: 0; border-block-start: 1px solid var(--rule); margin-block: var(--space-1); }
 .settings-title { padding: var(--space-1) var(--space-2); color: var(--secondary); font-size: .75rem; }
+.settings-field {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  color: var(--secondary);
+  font-size: .75rem;
+}
+.settings-field select {
+  inline-size: 100%;
+  padding: .35rem .4rem;
+  border: 1px solid var(--rule);
+  border-radius: .35rem;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+}
 .settings-option {
   display: flex;
   align-items: center;
@@ -594,14 +610,84 @@
 }
 .drawer-content > * + * { margin-block-start: var(--space-4); }
 
-.adaptive-setup { display: grid; gap: .65rem; justify-items: start; }
+.adaptive-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; justify-items: start; }
+.adaptive-setup label { color: var(--secondary); font-size: var(--text-small); font-weight: 650; }
 .adaptive-setup select {
-  width: 100%;
-  padding: .55rem;
-  border: 1px solid var(--border, currentColor);
-  border-radius: .4rem;
-  background: var(--surface, Canvas);
-  color: var(--text, CanvasText);
+  inline-size: 100%;
+  min-block-size: var(--target);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 var(--text-small)/1.4 var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-quick), border-color var(--motion-quick);
+}
+.adaptive-setup select:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  background: var(--rail);
+}
+.adaptive-setup select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .adaptive-setup select,
+  .adaptive-setup select::picker(select) { appearance: base-select; }
+
+  .adaptive-setup select:open { border-color: var(--accent); background: var(--rail); }
+  .adaptive-setup select::picker-icon {
+    content: '';
+    align-self: center;
+    inline-size: .45rem;
+    block-size: .45rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    color: var(--secondary);
+    rotate: 45deg;
+    transition: rotate var(--motion-quick), color var(--motion-quick);
+  }
+  .adaptive-setup select:open::picker-icon { color: var(--accent); rotate: 225deg; }
+
+  .adaptive-setup select::picker(select) {
+    box-sizing: border-box;
+    inline-size: anchor-size(inline);
+    min-inline-size: 0;
+    margin-block: var(--space-1);
+    padding: var(--space-1);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 8px 24px #10120f33;
+    opacity: 0;
+    translate: 0 -4px;
+    transition: opacity var(--motion-quick), translate var(--motion-quick),
+      display var(--motion-quick) allow-discrete, overlay var(--motion-quick) allow-discrete;
+  }
+  .adaptive-setup select:open::picker(select) { opacity: 1; translate: 0 0; }
+  @starting-style {
+    .adaptive-setup select:open::picker(select) { opacity: 0; translate: 0 -4px; }
+  }
+
+  .adaptive-setup option {
+    min-block-size: var(--target);
+    padding: var(--space-2) var(--space-3);
+    column-gap: var(--space-2);
+    border-radius: calc(var(--radius) - 2px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .adaptive-setup option:is(:hover, :focus-visible) { background: var(--rail); }
+  .adaptive-setup option:checked { background: var(--accent-wash); color: var(--accent); font-weight: 650; }
+  .adaptive-setup option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .adaptive-setup option::checkmark { order: 1; margin-inline-start: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adaptive-setup select { transition: none; }
+  .adaptive-setup select::picker-icon { transition: none; }
+  .adaptive-setup select::picker(select) { transition: none; }
 }
 .adaptive-context { max-width: min(56%, 26rem); }
 .adaptive-context .practice-progress__count { white-space: normal; }
@@ -620,16 +706,6 @@
   .mode-switch[data-adaptive="true"] { justify-self: start; }
 }
 
-.recovery-form { display: grid; gap: .75rem; justify-items: start; }
-.recovery-code {
-  width: 100%;
-  padding: .65rem;
-  border: 1px solid currentColor;
-  border-radius: .4rem;
-  background: transparent;
-  color: inherit;
-  font-family: monospace;
-}
 .drawer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .destructive-button { color: var(--error); border-color: currentColor; }
 .drawer-back { padding-inline: var(--space-1); }

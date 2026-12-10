@@ -13,7 +13,7 @@ async def test_full_catalog_uses_each_objection_and_its_rubric(async_client, mon
     catalog = scenarios()
     assert len(catalog) == 10
 
-    async def grade(scenario_id, document, answer, metrics, *, passages):
+    async def grade(scenario_id, document, answer, metrics, *, passages, language):
         assert document == catalog[scenario_id].document
         return assessment(answer, scenario_id=scenario_id)
 
@@ -42,7 +42,7 @@ async def test_timeout_duplicate_and_abandonment_leave_consistent_state(async_cl
     release = asyncio.Event()
     calls = 0
 
-    async def grade(scenario_id, document, answer, metrics, *, passages):
+    async def grade(scenario_id, document, answer, metrics, *, passages, language):
         nonlocal calls
         calls += 1
         if calls == 1:

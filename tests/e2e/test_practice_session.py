@@ -32,7 +32,7 @@ def practice_server():
     samples = [0.15 * math.sin(i * 2 * math.pi * 180 / rate) for i in range(rate // 5)]
     packet = base64.b64encode(struct.pack(f"<{len(samples)}f", *samples)).decode()
 
-    async def grade(scenario_id, document, answer, metrics, *, passages):
+    async def grade(scenario_id, document, answer, metrics, *, passages, language):
         assert "Rubric/Key Points:" in document
         if answer == "I would still be thinking about value.":
             try:
@@ -49,7 +49,7 @@ def practice_server():
         return assessment(answer, 2, strength="You acknowledged the price concern.",
                           instruction="Ask what outcome would justify the cost.")
 
-    async def talk(text_queue, emit, metrics, *, video_audio):
+    async def talk(text_queue, emit, metrics, *, video_audio, language, voice_id):
         await text_queue.get()
         await emit({"type": "phoneme_timestamps", "content": {
             "phonemes": ["ɑ", "m"], "start": [0.02, 0.15], "end": [0.14, 0.19],
@@ -61,7 +61,7 @@ def practice_server():
             await emit({"type": "audio_chunk", "content": packet, "sample_rate": rate, "encoding": "pcm_f32le"})
             await asyncio.sleep(0.07)
 
-    async def transcribe(track, get_channel, *, session_id=None):
+    async def transcribe(track, get_channel, *, session_id=None, language="en"):
         # Wait for microphone data to traverse the real WebRTC connection.
         await track.recv()
         while True:
@@ -76,7 +76,7 @@ def practice_server():
                                              "channel": {"alternatives": [{"transcript": reply}]}}))
             await asyncio.sleep(0.02)
 
-    async def coach(question, passages, history, metrics):
+    async def coach(question, passages, history, metrics, *, language):
         assert passages[0].id == "price-objection"
         yield "Ask what outcome would justify a higher price."
 
@@ -494,40 +494,24 @@ def test_video_token_failure_keeps_rive_and_practice_available(practice_server, 
         page.close()
 
 
-def test_practice_can_be_recovered_in_a_fresh_browser_context(practice_server, text_browser, monkeypatch):
+def test_mandarin_practice_resumes_in_same_browser_without_practice_data_menu(practice_server, text_browser):
     url, _, _ = practice_server
-    monkeypatch.setenv("TUTOR_SESSION_SECRET", "isolated-recovery-fixture-" * 2)
-    owner, replacement = text_browser.new_page(), text_browser.new_page()
-
-    def open_practice_data(page):
-        page.get_by_label("Call settings").click()
-        page.get_by_role("button", name="Practice data").click()
-        return page.get_by_role("dialog", name="Practice data")
-
+    page = text_browser.new_page()
     try:
-        owner.goto(url)
-        owner.get_by_role("button", name="Spoken replies").click()
-        owner.get_by_role("button", name="Start practice").click()
-        expect(owner.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
-        send_text(owner, "I would acknowledge the price and ask about value.")
-        expect(owner.get_by_role("button", name="Review feedback")).to_be_visible()
-        settings = open_practice_data(owner)
-        settings.get_by_role("button", name="Generate recovery code").click()
-        issued = settings.get_by_label("Your new recovery code")
-        expect(issued).to_be_visible()
-        code = issued.input_value()
-        assert len(code) == 43
-
-        replacement.goto(url)
-        fresh_settings = open_practice_data(replacement)
-        fresh_settings.get_by_label("Enter an existing recovery code").fill(code)
-        fresh_settings.get_by_role("button", name="Recover practice").click()
-        replacement.get_by_role("button", name="Resume practice").click()
-        replacement.get_by_role("button", name="Review feedback").click()
-        expect(replacement.get_by_role("dialog", name="Assessment feedback")).to_contain_text("50%")
+        page.goto(url)
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_label("Call settings").click()
+        expect(page.get_by_role("button", name="Practice data")).to_have_count(0)
+        expect(page.get_by_role("button", name="Clear chat")).to_be_visible()
+        page.get_by_label("Conversation language").select_option("zh")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="开始练习").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("你们的产品太贵了")
+        page.reload()
+        page.get_by_role("button", name="Resume practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("你们的产品太贵了")
     finally:
-        owner.close()
-        replacement.close()
+        page.close()
 
 
 def test_drawer_slides_from_screen_edge_and_restores_focus(practice_server, text_browser):

@@ -2,6 +2,7 @@ import re
 from html import escape
 
 from src.config import get_llm_client, get_async_llm_client, GROQ_MODEL
+from src.presentation import Language, prose_language
 
 GROQ_CHAT_OPTIONS = {
     "model": GROQ_MODEL,
@@ -204,7 +205,7 @@ async def generate_chat_response_stream(user_query, chat_history):
                 yield token
 
 async def generate_rag_response_v4_stream(
-    user_query, retrieved_documents, chat_history="", *, on_usage=None,
+    user_query, retrieved_documents, chat_history="", *, on_usage=None, language: Language = "en",
 ):
     context_str = "\n\n".join([
         f"[Playbook excerpt {i + 1}]:\n{escape(doc['document'], quote=False)}"
@@ -228,7 +229,7 @@ async def generate_rag_response_v4_stream(
     stream = await client.chat.completions.create(
         **GROQ_CHAT_OPTIONS,
         messages=[
-            {"role": "system", "content": COACHING_INSTRUCTION},
+            {"role": "system", "content": COACHING_INSTRUCTION + prose_language(language)},
             {"role": "user", "content": user_prompt}
         ],
         temperature=0.2,

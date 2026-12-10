@@ -235,7 +235,9 @@ class TestGenerateRagResponseV4Stream:
         result = stream_coaching("How do I handle price objections?", [source], history)
         assert "".join([part async for part in result]) == "Start with value."
         system, user = create.await_args.kwargs["messages"]
-        assert system == {"role": "system", "content": COACHING_INSTRUCTION}
+        assert system["role"] == "system"
+        assert system["content"].startswith(COACHING_INSTRUCTION)
+        assert "learner-facing prose in English" in system["content"]
         assert "[Playbook excerpt 1]:\nPricing\nStart with value." in user["content"]
         assert "The prospect compares price &amp; support." in user["content"]
 

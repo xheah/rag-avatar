@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, X } from 'lucide-react';
 import { IconButton } from './CallStage';
 import { TutorMessage } from './TutorMessage';
-import { PracticeData } from './PracticeData';
 import { AdaptiveBrief, AdaptiveReview, AdaptiveSetup } from './AdaptiveRoleplay';
 
 const titles = {
@@ -12,10 +11,13 @@ const titles = {
   scenario: 'Current scenario',
   feedback: 'Assessment feedback',
   summary: 'Practice summary',
-  practiceData: 'Practice data',
   adaptiveSetup: 'Adaptive Role-play',
   adaptiveBrief: 'Scenario briefing',
   adaptiveReview: 'Role-play coaching',
+};
+const mandarinTitles = {
+  transcript: '对话记录', clear: '清除聊天记录', history: '练习历史', scenario: '当前场景',
+  feedback: '评估反馈', summary: '练习总结', adaptiveSetup: '角色扮演', adaptiveBrief: '场景说明', adaptiveReview: '角色扮演反馈',
 };
 
 const signed = value => value > 0 ? `+${value}` : String(value);
@@ -138,8 +140,7 @@ function AttemptDisclosure({ message }) {
 
 export function ConversationDrawer({
   view: requestedView, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments, reviewed, onHistory, onTranscript, onConfirmClear,
-  sessionId,
-  adaptiveSetup, adaptiveConversation, onAdaptiveEvidence, transcriptTurn, adaptiveTranscript = false,
+  adaptiveSetup, adaptiveConversation, onAdaptiveEvidence, transcriptTurn, adaptiveTranscript = false, language = 'en',
 }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
@@ -183,6 +184,8 @@ export function ConversationDrawer({
   }, [closing]);
 
   if (!view) return null;
+  const zh = language === 'zh';
+  const title = (zh ? mandarinTitles : titles)[view];
 
   return (
     <dialog className="conversation-drawer" data-view={view} data-closing={closing || undefined} ref={dialog} role={view === 'clear' ? 'alertdialog' : undefined} aria-labelledby="drawer-title"
@@ -191,28 +194,29 @@ export function ConversationDrawer({
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="drawer-frame" inert={closing}>
         <header className="drawer-header">
-          <h2 id="drawer-title">{titles[view]}</h2>
-          <IconButton ref={closeButton} label={`Close ${titles[view].toLowerCase()}`} onClick={onClose}>
+          <h2 id="drawer-title">{title}</h2>
+          <IconButton ref={closeButton} label={zh ? `关闭${title}` : `Close ${title.toLowerCase()}`} onClick={onClose}>
             <X size={19} aria-hidden="true" />
           </IconButton>
         </header>
         {view === 'transcript' ? (
           <>
             {!adaptiveTranscript && !!reviewed.length && <div className="transcript-tools">
-              <button className="button" type="button" onClick={onHistory}>Practice history</button>
+              <button className="button" type="button" onClick={onHistory}>{zh ? '练习历史' : 'Practice history'}</button>
             </div>}
           <div role="log" aria-label="Chat messages" className="chat-log" ref={chatLog} tabIndex={0} onScroll={onScroll}>
             {messages.map(message => <TutorMessage key={message.key} message={message} />)}
-            {!messages.some(message => message.content) && <p className="drawer-empty">The transcript will appear here as you talk.</p>}
+            {!messages.some(message => message.content) && <p className="drawer-empty">
+              {zh ? '对话开始后，记录会显示在这里。' : 'The transcript will appear here as you talk.'}
+            </p>}
           </div>
           </>
         ) : (
           <div className="drawer-content">
-            {view === 'practiceData' && <PracticeData sessionId={sessionId} busy={busy || closing} />}
             {view === 'adaptiveSetup' && adaptiveSetup && <AdaptiveSetup {...adaptiveSetup} />}
-            {view === 'adaptiveBrief' && adaptiveConversation && <AdaptiveBrief scenario={adaptiveConversation.scenario} />}
+            {view === 'adaptiveBrief' && adaptiveConversation && <AdaptiveBrief scenario={adaptiveConversation.scenario} language={language} />}
             {view === 'adaptiveReview' && adaptiveConversation && <AdaptiveReview
-              conversation={adaptiveConversation} onEvidence={onAdaptiveEvidence} />}
+              conversation={adaptiveConversation} onEvidence={onAdaptiveEvidence} language={language} />}
             {view === 'clear' && <>
               <p id="clear-chat-summary">This deletes this session’s transcript, saved practice attempts and role-plays. You’ll return to the ready screen.</p>
               <div className="drawer-actions">

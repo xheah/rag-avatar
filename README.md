@@ -26,11 +26,21 @@ Set `TUTOR_ADAPTIVE_ENABLED=1` on the backend to show **Role-play** alongside **
 
 The buyer defaults to Groq. Set `TUTOR_ADAPTIVE_BUYER=rules` for a local scripted preview. Groq is still required to assess a conversation with learner responses. Optional `TUTOR_ADAPTIVE_BUYER_MODEL` and `TUTOR_ADAPTIVE_GRADER_MODEL` settings override the model for those respective calls. The feature flag defaults to off. Keep the experimental mode on a controlled test deployment while provider reliability and learning effectiveness are evaluated. [Adaptive Role-play implementation and verification](ADAPTIVE_ROLEPLAY_REPORT.md)
 
-### Try the Simli video avatar
+### Choose a conversation language and video avatar
 
-Add `SIMLI_API_KEY` to the backend environment. If you use Proton Pass, add `SIMLI_API_KEY=pass://SHARE_ID/ITEM_ID/FIELD` to your local `.env.pass` using your actual item reference, then restart `./run.sh`. Keep `CARTESIA_API_KEY` configured. Sales Tutor uses Simli’s Daniel preset by default. Set `SIMLI_FACE_ID` to choose another face. Cartesia synthesizes spoken replies in English in both avatar modes.
+Open **Call settings → Conversation language** and choose **English** or **普通话（简体中文）**. The choice applies to typed and spoken replies across Guided Practice, Ask Nathan and Adaptive Role-play. If the mic is on, it reconnects with the new language. Existing transcript turns and saved feedback retain the language in which they were generated. In Mandarin, Ask Nathan searches the English playbook using mapped sales terms and keeps verified quotations in their original wording. [Deepgram language support](https://developers.deepgram.com/docs/models-languages-overview) · [Cartesia Sonic model documentation](https://docs.cartesia.ai/build-with-cartesia/tts-models/latest)
 
-In **Call settings**, select **Photorealistic**, then choose **Start practice**. Both avatars play the original Cartesia audio in the browser. Simli receives a 16 kHz copy for lip sync, and the browser uses the muted WebRTC audio track to time the start of local playback. Select **Animated** to end the video session and switch back to Rive. Rive opens by default and returns if the video connection fails or expires. Each video session is capped at five minutes with a one-minute idle timeout and uses your Simli account quota.
+For video, configure `SIMLI_API_KEY` and `CARTESIA_API_KEY` in the backend environment. With Proton Pass, add `SIMLI_API_KEY=pass://SHARE_ID/ITEM_ID/FIELD` to `.env.pass` using your actual item reference, then restart `./run.sh`. In **Call settings**, select **Photorealistic** and choose **Daniel** or **Mei** under **Video avatar**. Switching during video reconnects Simli and uses the new avatar’s paired Cartesia voice for the next reply. The browser remembers your language and video avatar selections. [Simli preset faces](https://docs.simli.com/api-reference/preset-faces) · [Cartesia voice catalog](https://signalwire.com/docs/platform/voice/tts/cartesia)
+
+| Setting | Backend environment variables |
+| --- | --- |
+| Animated avatar voices | `CARTESIA_VOICE_ID` for English and `CARTESIA_MANDARIN_VOICE_ID` for Mandarin |
+| Daniel face, display name and voices | `SIMLI_FACE_ID`, `SIMLI_AVATAR_NAME`, `SIMLI_VOICE_ID`, `SIMLI_MANDARIN_VOICE_ID` |
+| Mei face and voices | `SIMLI_MEI_FACE_ID`, `SIMLI_MEI_VOICE_ID`, `SIMLI_MEI_MANDARIN_VOICE_ID` |
+
+Daniel shares the animated avatar’s voices by default. Mandarin uses Cartesia’s Tao voice for both and Jing for Mei. The browser plays the original Cartesia audio and sends Simli a 16 kHz copy for lip sync. The muted WebRTC audio track helps time local playback. **Animated** ends the video session. Rive opens by default and returns if video fails or expires. A Simli session uses your account quota and lasts up to five minutes, with a one-minute idle timeout. [Cartesia Mandarin voice samples](https://www.cartesia.ai/languages/chinese)
+
+If the app shows **Audio unavailable**, check `/readyz` for the `speech` flag and the backend’s `Speech synthesis stopped` log for the Cartesia status and error code. Restart the backend after changing voice overrides in the environment or `.env.pass`.
 
 ### Set an office background for Simli
 
@@ -58,7 +68,7 @@ Add the printed line to `.env.pass` or your backend environment, restart the bac
 ## Content and evaluation
 
 - Edit coaching guidance in [data/sales_playbook.json](data/sales_playbook.json). Keep each entry’s ID stable. Ask Nathan shows **Playbook sources** for exact sentences reproduced in the answer.
-- Edit the ten practice questions and their requirements in [data/sales_scenarios.json](data/sales_scenarios.json). Bump the scenario version when editing a question or changing its requirements. The active scenario is recorded when presented so a retry reuses it even after a catalog edit.
+- Edit the ten practice questions and their requirements in [data/sales_scenarios.json](data/sales_scenarios.json). Bump the scenario version when editing a question or changing its requirements. The active scenario is recorded when presented so a retry reuses it even after a catalog edit. Mandarin prompts and sales search terms live in [src/mandarin.py](src/mandarin.py). Adaptive translations and disclosure cues live in [data/adaptive_mandarin.json](data/adaptive_mandarin.json) and are matched by scenario version.
 - Run `python -m src.vectorstore.evaluate` to check the keyword search against the local smoke set. The [playbook test questions](data/playbook_eval.json) include paraphrases and queries with no relevant answer.
 - Ask Nathan defaults to the original lexical ranking with scope checks. Compare the guarded `keyword`, `semantic` and `hybrid` settings with the evaluator’s `--mode` flag. Semantic and hybrid use the optional local inference worker configured through `TUTOR_SEMANTIC_PYTHON` and `EMBEDDING_MODEL_PATH`. See the [inference setup and comparison](POST_AUDIT_REPORT.md#optional-inference-runtime).
 - Set `GROQ_MODEL` and `GROQ_GRADER_MODEL` independently. The app sends the current transcript, scenario, shared behavioural anchors and relevant playbook excerpts to the grader with a JSON schema in the prompt. The backend validates the returned assessment and transcript quotations before calculating a total and comparing attempts.
@@ -70,7 +80,7 @@ Add the printed line to `.env.pass` or your backend environment, restart the bac
 
 - Run the built site and API on one HTTPS origin. Preserve the streaming response headers at the reverse proxy and configure a request body limit. The backend serves only the published browser assets, with Rive and microphone processing loaded on demand.
 - Set `TUTOR_ENV=production` and a random `TUTOR_SESSION_SECRET` of at least 32 characters on an HTTPS host. The app issues signed guest cookies and enforces per-address quotas. Run one API worker to keep in-flight cancellation and Ask Nathan history local to the same process. Practice attempts persist in SQLite. **Clear chat** deletes the current browser session’s practice records and clears its active transcript.
-- Configure `TUTOR_RETENTION_DAYS` for practice data. Learners can generate a recovery code under **Call settings → Practice data**. See [Guided Practice operations](docs/guided-practice.md#practice-data-and-migration) for session recovery and operator-assisted deletion.
+- Configure `TUTOR_RETENTION_DAYS` for saved practice. Learners can resume in the same browser with valid session access. See [Guided Practice operations](docs/guided-practice.md#practice-data-and-migration) for retention and operator-assisted deletion.
 - Configure `WEBRTC_STUN_URL` and, if needed, backend `WEBRTC_TURN_URL`, `WEBRTC_TURN_USERNAME`, and `WEBRTC_TURN_PASSWORD` for deployment outside the local network. Test the microphone from the networks and browsers your reps use.
 - Tune `STT_ENDPOINT_MS`, `TUTOR_AUDIO_SAMPLE_RATE`, and `TUTOR_AUDIO_ENCODING` from timed voice trials. The default is a 500 ms endpoint, 44.1 kHz audio, and 32-bit PCM. The browser also supports 16-bit PCM.
 - Capture the structured server and browser logs to compare speech completion to browser audio output, track interruption timing, and estimate provider costs. The log records share a server trace ID or client turn ID.

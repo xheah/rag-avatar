@@ -5,7 +5,7 @@ import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { CallStage } from './components/CallStage';
 import { ConversationDrawer } from './components/ConversationDrawer';
 import { AdaptiveActions, AdaptiveContext } from './components/AdaptiveRoleplay';
-import { appendPhonemeCues, audioTimeAt, captionAt, createSpeechChunk, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
+import { appendPhonemeCues, audioTimeAt, captionAt, createSpeechChunk, joinSpeechParts, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
 import { createSimliPcm, simliLeadIn, watchSimliOnset } from './components/simliAudio';
 import { readSimliStage } from './components/simliStage';
 import { useVideoAvatar } from './hooks/useVideoAvatar';
@@ -19,6 +19,7 @@ const CHAT_IDLE_TIMEOUT_MS = 25000;
 const AUDIO_SAMPLE_RATE = 44100;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
 const CAPTIONS_KEY = 'sales-tutor-captions';
+const LANGUAGE_KEY = 'sales-tutor-language';
 
 function reportTurn(turn) {
   const end = performance.now() - turn.startedAt;
@@ -37,7 +38,7 @@ function reportTurn(turn) {
   });
 }
 
-const BACKCHANNEL = /^(?:m+h+m+|m+hmm|uh[- ]huh|mm[- ]hmm|yeah|yes|right|okay|ok|sure|got it)[.!?]*$/i;
+const BACKCHANNEL = /^(?:m+h+m+|m+hmm|uh[- ]huh|mm[- ]hmm|yeah|yes|right|okay|ok|sure|got it|嗯+|哦|对|好的|明白了)[.!?。！？]*$/i;
 
 function decodeAudio(data) {
   return Uint8Array.from(atob(data), character => character.charCodeAt(0));
@@ -78,6 +79,21 @@ const STATUS = {
   ended: 'Practice ended',
   error: 'Connection issue',
   video: 'Connecting video',
+};
+const MANDARIN_STATUS = {
+  idle: '已就绪',
+  connecting: '正在连接麦克风',
+  listening: '正在聆听',
+  transcribing: '正在转写',
+  preparing: '正在准备回答',
+  speaking: 'Nathan 正在说话',
+  evaluating: '正在评估回答',
+  detected: '你正在说话',
+  feedback: '反馈已就绪',
+  complete: '练习已完成',
+  ended: '练习已结束',
+  error: '连接异常',
+  video: '正在连接视频',
 };
 
 function closeVoiceConnection(connection) {
@@ -136,17 +152,19 @@ function App() {
   const [announcement, setAnnouncement] = useState('');
   const [captions, setCaptions] = useState(() => localStorage.getItem(CAPTIONS_KEY) !== 'off');
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
+  const [language, setLanguage] = useState(() => localStorage.getItem(LANGUAGE_KEY) === 'zh' ? 'zh' : 'en');
   const [videoStage, setVideoStage] = useState(null);
   const activeReply = useRef(null);
   const clearPending = useRef(false);
   const { sessionId, storedAttempts, savedQuiz, restoreVersion, practiceState, restorePractice, rememberSession, forgetSession } =
-    usePracticeSession({ activeReply, clearPending, setQuiz, setLine });
+    usePracticeSession({ activeReply, clearPending, setQuiz, setLine, language });
   const { scenarios: adaptiveScenarios, conversation, current: adaptiveCurrent, applyConversation, restoreAdaptive,
-    invalidateAdaptiveRestore } = useAdaptiveRoleplay({ sessionId, activeReply, clearPending });
+    invalidateAdaptiveRestore } = useAdaptiveRoleplay({ sessionId, activeReply, clearPending, language });
   const reportEvent = useCallback((event, provider, details) => {
     sendTelemetry(sessionId, { event, provider, ...details });
   }, [sessionId]);
-  const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo } = useVideoAvatar(reportEvent);
+  const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo,
+    profiles, profileId, selectProfile, loadProfiles } = useVideoAvatar(reportEvent);
 
   const audioContextRef = useRef(null);
   const voiceRef = useRef(null);
@@ -177,17 +195,21 @@ function App() {
   const status = replyState !== 'idle' ? replyState : mode === 'connecting' ? 'video'
     : speechActive ? 'detected'
     : voiceActive ? voiceState : voiceError || chatFeedback?.error ? 'error' : idleStatus;
-  let statusLabel = STATUS[status];
+  const zh = language === 'zh';
+  let statusLabel = (zh ? MANDARIN_STATUS : STATUS)[status];
   if (adaptiveMode) {
     if (replyState === 'speaking') {
-      statusLabel = activeReply.current?.adaptive?.operation === 'assess' ? 'Nathan is coaching' : 'Prospect speaking';
-    } else if (replyState === 'evaluating') statusLabel = 'Reviewing conversation';
+      statusLabel = activeReply.current?.adaptive?.operation === 'assess'
+        ? (zh ? 'Nathan 正在指导' : 'Nathan is coaching') : (zh ? '客户正在说话' : 'Prospect speaking');
+    } else if (replyState === 'evaluating') statusLabel = zh ? '正在回顾对话' : 'Reviewing conversation';
     else if (replyState === 'idle' && conversation?.termination) {
-      statusLabel = conversation.assessment ? 'Coaching ready' : adaptiveTerminationLabel(conversation.termination);
-    } else if (status === 'idle') statusLabel = conversation ? 'Your turn' : 'Choose a scenario';
+      statusLabel = conversation.assessment ? (zh ? '指导反馈已就绪' : 'Coaching ready')
+        : adaptiveTerminationLabel(conversation.termination, language);
+    } else if (status === 'idle') statusLabel = conversation ? (zh ? '轮到你了' : 'Your turn') : (zh ? '选择场景' : 'Choose a scenario');
   } else if (!asking && practicing) {
-    if (status === 'speaking') statusLabel = quiz.phase === 'feedback' ? 'Nathan is coaching' : 'Prospect speaking';
-    if (status === 'idle' && quiz.phase === 'question') statusLabel = 'Your turn';
+    if (status === 'speaking') statusLabel = quiz.phase === 'feedback'
+      ? (zh ? 'Nathan 正在指导' : 'Nathan is coaching') : (zh ? '客户正在说话' : 'Prospect speaking');
+    if (status === 'idle' && quiz.phase === 'question') statusLabel = zh ? '轮到你了' : 'Your turn';
   }
 
   useEffect(() => { applyTheme(theme); }, [theme]);
@@ -233,7 +255,7 @@ function App() {
     activeReply.current = null;
     setReplyState('idle');
     if (turn.streamFinished && !turn.canceled && turn.text && (!turn.mediaDuration || !turn.captionWords.length)) {
-      const fallback = { speaker: 'Nathan', text: turn.text, textOnly: !turn.mediaDuration };
+      const fallback = { speaker: 'Nathan', text: turn.text, textOnly: !turn.mediaDuration, language: turn.language };
       if (fallback.textOnly) setAnnouncement(turn.text);
       // Leave a brief reading window for a submitted response when Nathan has no timed captions.
       const delay = turn.input === 'control' ? 0 : 700 - (performance.now() - turn.startedAt);
@@ -271,7 +293,7 @@ function App() {
   const readCaption = useCallback(() => {
     const turn = activeReply.current;
     if (turn?.audio?.state !== 'running') return '';
-    return captionAt(turn.audioChunks, turn.captionWords, audioTimeAt(turn.audio, performance.now()));
+    return captionAt(turn.audioChunks, turn.captionWords, audioTimeAt(turn.audio, performance.now()), turn.language);
   }, []);
 
   const cancelReply = useCallback(({ quiet = false } = {}) => {
@@ -317,6 +339,7 @@ function App() {
     const speak = spokenRef.current;
     const audio = speak ? prepareAudio() : null;
     const videoSession = audio && videoAvatar.current?.ready ? videoAvatar.current : null;
+    const turnLanguage = options.language ?? language;
     const id = options.id ?? ++nextTurnId.current;
     const clientId = options.clientId ?? newId();
     const expectedPractice = options.id ? options.expectedPractice
@@ -326,6 +349,7 @@ function App() {
     if (action === 'start' || adaptive?.operation === 'start') rememberSession();
     const turn = {
       id, sessionId, clientId, avatar: videoSession ? 'simli' : 'rive',
+      language: turnLanguage,
       controller: new AbortController(),
       audio,
       video: videoSession,
@@ -405,7 +429,7 @@ function App() {
     }
     clearTimeout(captionHandoff.current);
     setAnnouncement('');
-    setLine(turn.input === 'control' ? null : { speaker: 'You', text });
+    setLine(turn.input === 'control' ? null : { speaker: 'You', text, language: turnLanguage });
     setChatFeedback(null);
     setReplyState('preparing');
     if (!adaptive) {
@@ -423,11 +447,12 @@ function App() {
     };
     resetIdleTimeout();
     try {
+      const presentation = { language: turnLanguage, avatar_id: videoSession?.profileId };
       const response = await fetch(adaptive ? '/api/adaptive/turn' : '/api/chat_stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(adaptive ? { message: text, session_id: sessionId, turn_id: clientId, speak, adaptive }
-          : { message: text, session_id: sessionId, turn_id: clientId, action, speak,
+        body: JSON.stringify(adaptive ? { message: text, session_id: sessionId, turn_id: clientId, speak, adaptive, ...presentation }
+          : { message: text, session_id: sessionId, turn_id: clientId, action, speak, ...presentation,
           expected_practice: expectedPractice,
           ignore_saved_practice: action === 'auto' && !expectedPractice,
           }),
@@ -572,7 +597,7 @@ function App() {
           ? 'The tutor took too long to reply. Please try again.'
           : error instanceof TypeError ? 'Couldn’t connect to Nathan. You can retry the same reply.' : error.message,
         retry: ['practice_conflict', 'adaptive_conflict'].includes(error.tutorCode) ? null
-          : { text, action, adaptive, id, clientId, expectedPractice, input: options.input },
+          : { text, action, adaptive, id, clientId, expectedPractice, input: options.input, language: turnLanguage },
       });
       if (!error.tutorCode) reportEvent('transport_failure', 'browser', { fallback: 'text' });
       turn.controller.abort();
@@ -586,7 +611,7 @@ function App() {
       clearTimeout(idleTimeout);
     }
   }, [adaptiveCurrent, applyConversation, cancelReply, finishPlayback, finishReply, invalidateAdaptiveRestore, practiceState, prepareAudio,
-    rememberSession, reportEvent, restoreAdaptive, restorePractice, restoreVersion, sessionId, updateReply, videoAvatar]);
+    language, rememberSession, reportEvent, restoreAdaptive, restorePractice, restoreVersion, sessionId, updateReply, videoAvatar]);
 
   const submitText = event => {
     event.preventDefault();
@@ -608,7 +633,7 @@ function App() {
     setVoiceError(error);
   }, []);
 
-  const toggleVoiceMode = async () => {
+  const toggleVoiceMode = async (locale = language) => {
     if (voiceRef.current) {
       stopVoiceMode();
       return;
@@ -664,7 +689,7 @@ function App() {
           if (backchannel) reportEvent('backchannel', 'deepgram');
           else if (finalText) {
             cancelReply({ quiet: true });
-            void sendReply(finalText, { input: 'voice', voiceTiming });
+            void sendReply(finalText, { input: 'voice', voiceTiming, language: locale });
           }
         }, 240);
       };
@@ -683,7 +708,7 @@ function App() {
           connection.transcriptFinal = undefined;
           connection.interim = text;
           connection.overlapped ||= Boolean(activeReply.current);
-          const preview = [connection.transcript, text].filter(Boolean).join(' ');
+          const preview = joinSpeechParts([connection.transcript, text], locale);
           if (result.is_final || result.speech_final) connection.transcript = preview;
           setVoiceState('transcribing');
           setTranscript(preview);
@@ -712,7 +737,7 @@ function App() {
         const response = await fetch('/api/offer', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, session_id: sessionId }),
+          body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, session_id: sessionId, language: locale }),
           signal: connection.controller.signal,
         });
         if (!response.ok) throw new Error('Voice connection failed');
@@ -938,6 +963,15 @@ function App() {
     setCaptions(next);
     localStorage.setItem(CAPTIONS_KEY, next ? 'on' : 'off');
   };
+  const changeLanguage = next => {
+    if (next === language) return;
+    const reopenMic = Boolean(voiceRef.current);
+    if (reopenMic) stopVoiceMode();
+    setLanguage(next);
+    localStorage.setItem(LANGUAGE_KEY, next);
+    if (quiz?.phase === 'question') void restorePractice({ locale: next, updateCaption: !adaptiveMode && !asking });
+    if (reopenMic) void toggleVoiceMode(next);
+  };
   const isBusy = clearing || replyState !== 'idle';
   const adaptiveActive = Boolean(conversation && !conversation.termination);
   const reviewingAttempt = !adaptiveMode && !asking && quiz?.phase === 'feedback';
@@ -963,14 +997,16 @@ function App() {
     }
   }, [reviewingAttempt, isBusy]);
 
+  // Keep a reply that started on Rive there if Simli connects while it is playing.
+  const showVideoAvatar = mode === 'video' && (replyState === 'idle' || Boolean(activeReply.current?.video));
   const avatar = (
     <div className="stage-media" aria-hidden="true">
-      <img className="avatar-stage__backdrop" src={officeBackdrop} alt="" fetchPriority="high" hidden={mode === 'video'} />
+      <img className="avatar-stage__backdrop" src={officeBackdrop} alt="" fetchPriority="high" hidden={showVideoAvatar} />
       <div className="portrait">
-        <video ref={video} className="avatar-frame__video" hidden={mode === 'rive'} autoPlay playsInline muted
+        <video ref={video} className="avatar-frame__video" hidden={!showVideoAvatar && mode !== 'connecting'} autoPlay playsInline muted
           onLoadedMetadata={() => void playVideo()}
           onLoadedData={({ currentTarget }) => setVideoStage(readSimliStage(currentTarget))} />
-        {mode !== 'video' && <PhotorealisticAvatar sampleSpeech={sampleSpeech}
+        {!showVideoAvatar && <PhotorealisticAvatar sampleSpeech={sampleSpeech}
           onRenderFailure={() => reportEvent('avatar_failure', 'rive', { fallback: 'static_avatar' })} />}
         <audio ref={audio} autoPlay muted onVolumeChange={({ currentTarget }) => {
           if (!currentTarget.muted) currentTarget.muted = true;
@@ -989,21 +1025,22 @@ function App() {
         </div>
         <div className="mode-switch" role="group" aria-label="Training mode" data-adaptive={Boolean(adaptiveScenarios)}>
           <button className="mode-option" type="button" title="Guided Practice · practise a single objection"
-            aria-pressed={!asking && !adaptiveMode} disabled={isBusy} onClick={() => selectMode('practice')}>Practice</button>
+            aria-pressed={!asking && !adaptiveMode} disabled={isBusy} onClick={() => selectMode('practice')}>{zh ? '练习' : 'Practice'}</button>
           {adaptiveScenarios && <button className="mode-option" type="button" aria-label="Adaptive Role-play (experimental)"
             title="Experimental · practise a multi-turn sales conversation"
-            aria-pressed={adaptiveMode} disabled={isBusy} onClick={() => selectMode('adaptive')}>Role-play</button>}
+            aria-pressed={adaptiveMode} disabled={isBusy} onClick={() => selectMode('adaptive')}>{zh ? '角色扮演' : 'Role-play'}</button>}
           <button className="mode-option" type="button" title="Ask Nathan · get sales coaching from the playbook"
-            aria-pressed={asking} disabled={isBusy} onClick={() => selectMode('ask')}>Ask Nathan</button>
+            aria-pressed={asking} disabled={isBusy} onClick={() => selectMode('ask')}>{zh ? '向 Nathan 提问' : 'Ask Nathan'}</button>
         </div>
         <button className="button transcript-control" type="button" aria-label="Open transcript"
           aria-haspopup="dialog" title="Open transcript" onClick={() => openTranscript()}>
-          <List size={18} aria-hidden="true" /><span>Transcript</span>
+          <List size={18} aria-hidden="true" /><span>{zh ? '对话记录' : 'Transcript'}</span>
         </button>
       </header>
 
       <main className="session-body">
-        <CallStage avatar={avatar} mode={mode} videoStage={videoStage} status={status} statusLabel={statusLabel}
+        <CallStage avatar={avatar} mode={mode} showVideoAvatar={showVideoAvatar} videoStage={videoStage}
+          status={status} statusLabel={statusLabel}
           voiceActive={voiceActive} micReady={voiceActive && voiceState !== 'connecting'}
           micAvailable={typeof navigator.mediaDevices?.getUserMedia === 'function'}
           speechActive={speechActive} voiceError={voiceError} onMic={() => void toggleVoiceMode()}
@@ -1019,47 +1056,49 @@ function App() {
           keyboardOpen={keyboardOpen} keyboardControl={keyboardControl} onKeyboard={setKeyboardOpen}
           composer={{ composerInput, inputValue, onInput: setInputValue, onSubmit: submitText, maxLength: adaptiveMode ? 1500 : 4000 }}
           themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={() => setDrawer('clear')}
-          onManagePractice={() => setDrawer('practiceData')}
+          language={language} onLanguage={changeLanguage} profiles={profiles} profileId={profileId}
+          onProfile={selectProfile} onLoadProfiles={loadProfiles}
           onTranscript={() => openTranscript(true)} announcement={announcement}
           feedback={chatFeedback} onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
           practiceActions={adaptiveMode ? (
-            <AdaptiveActions conversation={conversation} busy={isBusy} onAssess={() => runAdaptiveAction('assess')}
+            <AdaptiveActions conversation={conversation} busy={isBusy} language={language} onAssess={() => runAdaptiveAction('assess')}
               onReview={() => setDrawer('adaptiveReview')} onRetry={() => runAdaptiveAction('start', { retry_of: conversation.id })}
               onSetup={() => setDrawer('adaptiveSetup')} />
           ) : reviewingAttempt && (
             <div className="practice-actions" role="group" aria-label="After your attempt">
               <button type="button" ref={retryObjectionControl} className="button button--primary" disabled={isBusy}
-                onClick={() => runPracticeAction('retry', 'Retry scenario')}>Retry objection</button>
+                onClick={() => runPracticeAction('retry', 'Retry scenario')}>{zh ? '再试一次' : 'Retry objection'}</button>
               <button type="button" className="button" disabled={isBusy}
                 onClick={() => runPracticeAction('next', 'Continue')}>
-                {quiz.number === quiz.total ? 'Finish practice' : 'Next scenario'}
+                {quiz.number === quiz.total ? (zh ? '完成练习' : 'Finish practice') : (zh ? '下一题' : 'Next scenario')}
               </button>
               {assessed && (
                 <button type="button" className="button button--quiet" aria-haspopup="dialog"
-                  onClick={() => setDrawer('feedback')}>Review feedback</button>
+                  onClick={() => setDrawer('feedback')}>{zh ? '查看反馈' : 'Review feedback'}</button>
               )}
             </div>
           )}
           context={adaptiveMode ? (
-            <AdaptiveContext conversation={conversation} onBrief={() => setDrawer('adaptiveBrief')}
+            <AdaptiveContext conversation={conversation} language={language} onBrief={() => setDrawer('adaptiveBrief')}
               onSetup={() => setDrawer('adaptiveSetup')} />
           ) : !asking && <>
             {practicing && (
               <div className="practice-progress" role="group" aria-label="Practice progress">
                 <p className="practice-progress__count" aria-live="polite" aria-atomic="true">
-                  <strong>Scenario {quiz.number} of {quiz.total}</strong>{' '}<span>Attempt {quiz.attempt_number}</span>
+                  <strong>{zh ? `第 ${quiz.number} / ${quiz.total} 题` : `Scenario ${quiz.number} of ${quiz.total}`}</strong>{' '}
+                  <span>{zh ? `第 ${quiz.attempt_number} 次尝试` : `Attempt ${quiz.attempt_number}`}</span>
                 </p>
                 <button className="button button--quiet" type="button" aria-haspopup="dialog"
-                  onClick={() => setDrawer('scenario')}>Read objection</button>
+                  onClick={() => setDrawer('scenario')}>{zh ? '查看客户异议' : 'Read objection'}</button>
               </div>
             )}
             {finishedPractice && <button className="button stage-chip" type="button" aria-haspopup="dialog"
               onClick={() => setDrawer('summary')}>
-              <ScrollText size={15} aria-hidden="true" />Practice summary
+              <ScrollText size={15} aria-hidden="true" />{zh ? '练习总结' : 'Practice summary'}
             </button>}
           </>} />
 
-        <ConversationDrawer view={drawer} onClose={() => setDrawer(null)}
+        <ConversationDrawer view={drawer} onClose={() => setDrawer(null)} language={language}
           messages={adaptiveMode ? (conversation?.events ?? []).map(event => ({
             key: event.ordinal, anchor: `adaptive-event-${event.ordinal}`, content: event.content,
             role: event.kind === 'learner' ? 'user' : 'avatar',
@@ -1070,10 +1109,10 @@ function App() {
             followChat.current = scrollHeight - scrollTop - clientHeight < 64;
           }} quiz={quiz} busy={isBusy} onSkip={() => runPracticeAction('next', 'Skip scenario')}
           assessed={assessed} assessments={assessments} reviewed={reviewed} onHistory={() => setDrawer('history')}
-          onTranscript={() => openTranscript()} onConfirmClear={handleClear} sessionId={sessionId}
+          onTranscript={() => openTranscript()} onConfirmClear={handleClear}
           adaptiveTranscript={adaptiveMode} transcriptTurn={transcriptTurn} onAdaptiveEvidence={openAdaptiveEvidence}
           adaptiveConversation={conversation} adaptiveSetup={adaptiveScenarios && {
-            scenarios: adaptiveScenarios, conversation,
+            scenarios: adaptiveScenarios, conversation, language,
             onStart: (scenario, difficulty) => runAdaptiveAction('start', {
               scenario_id: scenario.id, scenario_version: scenario.version, difficulty,
             }),

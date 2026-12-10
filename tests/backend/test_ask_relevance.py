@@ -1,6 +1,20 @@
 import pytest
 
 from src.tutor import tutor_events
+
+
+async def test_mandarin_coaching_uses_playbook_and_separates_product_facts(monkeypatch):
+    async def coach(question, passages, history, metrics, *, language):
+        assert language == "zh"
+        assert question == "客户说我们报价太贵，我应该怎么回应？"
+        assert passages[0].id == "price-objection"
+        yield "先了解客户比较的是哪些成本，再讨论他们希望获得的回报。"
+
+    monkeypatch.setattr("src.tutor.stream_coaching", coach)
+    question = "客户说我们报价太贵，我应该怎么回应？另外我们产品的 SLA 是多少？"
+    events = [event async for event in tutor_events(question, "ask", None, [], {}, "zh")]
+    answer = "".join(event["content"] for event in events if event["type"] == "chunk")
+    assert "请先向相关负责人确认" in answer and "先了解客户" in answer
 from src.vectorstore import semantic
 from src.vectorstore.playbook import search_playbook
 from src.vectorstore.relevance import supporting_sources
@@ -28,7 +42,7 @@ async def test_local_answers_do_not_request_model(monkeypatch, question, scope, 
 async def test_partial_answer_excludes_product_fact_from_model_request(monkeypatch):
     sentence = "Ask the buyer for the requirements, reviewer, and due date."
 
-    async def coach(question, passages, history, metrics):
+    async def coach(question, passages, history, metrics, *, language):
         assert "encrypt" not in question
         assert passages[0].id == "security-review"
         yield sentence
@@ -54,7 +68,7 @@ async def test_semantic_native_process_exit_leaves_keyword_ask_available(monkeyp
     monkeypatch.setattr(semantic, "_worker", None)
     monkeypatch.setattr(semantic, "_failure", None)
 
-    async def coach(question, passages, history, metrics):
+    async def coach(question, passages, history, metrics, *, language):
         assert passages[0].id == "migration-risk"
         yield "Start with the critical workflow."
 
