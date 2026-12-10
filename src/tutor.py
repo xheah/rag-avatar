@@ -6,17 +6,19 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 import logging
+import os
 import re
 from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
 from src.config import GROQ_GRADER_MODEL
-from src.rubric import ANCHORS, GRADING_PROMPT_VERSION, LABELS, compare_attempts, configured_weights, weighted_score
+from src.rubric import ANCHORS, GRADING_PROMPT_VERSION, LABELS, assessment_score, compare_attempts, configured_weights
 from src.llm.tutor import assess_answer, stream_coaching
 from src.utils.state import QuizProgress
 from src.vectorstore.database_creation import load_sales_scenarios
-from src.vectorstore.playbook import search_playbook
+from src.vectorstore.playbook import DEFAULT_SEARCH_MODE, search_playbook
+from src.vectorstore.relevance import CLARIFY, UNSUPPORTED, VERIFY, question_scope, supporting_sources
 
 logger = logging.getLogger(__name__)
 TurnAction = Literal["auto", "ask", "start", "answer", "next", "retry", "end"]
@@ -53,6 +55,14 @@ def scenarios() -> dict[str, Scenario]:
     return result
 
 
+def practice_plan(catalog):
+    order = tuple(os.getenv("TUTOR_PRACTICE_SCENARIOS", "").split()) or tuple(catalog)
+    ordinary = tuple(os.getenv("TUTOR_ORDINARY_FEEDBACK_SCENARIOS", "").split())
+    if len(set(order)) != len(order) or set(order) - catalog.keys() or set(ordinary) - set(order):
+        raise ValueError("Supply unique practice scenario IDs and ordinary feedback IDs from that plan")
+    return order, ordinary
+
+
 def choose_action(action: TurnAction, query: str, progress: QuizProgress | None) -> TurnAction:
     if action != "auto":
         return action
@@ -76,6 +86,12 @@ def practice_state_key(progress):
     return None
 
 
+def public_feedback(feedback):
+    if feedback.get("coaching_condition") != "ordinary":
+        return feedback
+    return {key: feedback[key] for key in ("score", "strength", "coaching_condition")}
+
+
 def public_progress(progress: QuizProgress, catalog: dict) -> dict:
     last = progress.last_attempt if progress.phase == "feedback" else None
     return {
@@ -84,16 +100,18 @@ def public_progress(progress: QuizProgress, catalog: dict) -> dict:
         "round_id": progress.round_id,
         "state_key": practice_state_key(progress),
         "number": len(progress.asked_ids),
-        "total": len(catalog),
+        "total": len(progress.scenario_ids or catalog),
         "attempt_number": progress.attempt_number if progress.active_id else None,
         "phase": progress.phase,
-        "feedback": last["feedback"] if last else None,
+        "completed_count": len(progress.completed_ids),
+        "skipped_count": len(progress.skipped_ids),
+        "feedback": public_feedback(last["feedback"]) if last else None,
         "attempt_id": last["id"] if last else None,
     }
 
 
 def advance_scenario(catalog: dict[str, Scenario], progress: QuizProgress) -> tuple[QuizProgress, str]:
-    next_id = next((key for key in catalog if key not in progress.asked_ids), None)
+    next_id = next((key for key in progress.scenario_ids or catalog if key not in progress.asked_ids), None)
     if next_id is None:
         return replace(progress, active_id=None, scenario=None, phase="complete", last_attempt=None), (
             "You’ve reached the end of the practice round. You can review your attempts in the summary."
@@ -130,8 +148,14 @@ async def tutor_events(
             yield {"type": "outcome", "progress": progress, "route": "CHAT"}
             return
 
-        lookup = query
-        if re.match(r"^(?:what about|and |how about|why |how (?:so|would that)|can you expand)\b", query, re.I):
+        scope, lookup = question_scope(query)
+        metrics["answer_scope"] = scope
+        if scope in {"clarify", "product_detail"}:
+            yield text_event(CLARIFY if scope == "clarify" else VERIFY)
+            yield explanation("I need more buyer context." if scope == "clarify" else "The playbook gives guidance, while account-specific facts require verification.")
+            yield {"type": "outcome", "progress": progress, "route": "RAG"}
+            return
+        if scope == "search" and re.match(r"^(?:what about|and |how about|why |how (?:so|would that)|can you expand)\b", query, re.I):
             recent = next((item["content"] for item in reversed(history) if item["role"] == "user"), "")
             lookup = f"{recent[-480:]} {query}"
         started = perf_counter()
@@ -139,27 +163,33 @@ async def tutor_events(
             passages = await asyncio.wait_for(asyncio.to_thread(search_playbook, lookup), timeout=2.0)
         except Exception as error:
             logger.warning("Playbook search unavailable: %s", type(error).__name__)
-            passages = await asyncio.to_thread(search_playbook, lookup, mode="keyword")
+            passages = await asyncio.to_thread(search_playbook, lookup, mode=DEFAULT_SEARCH_MODE)
             metrics["retrieval_fallback"] = True
         metrics["retrieval_ms"] = round(1000 * (perf_counter() - started), 1)
         if passages:
+            if scope == "search":
+                metrics["answer_scope"] = "supported"
+            answer = []
+            if scope == "partial":
+                yield text_event(f"{VERIFY} ")
             started = perf_counter()
-            async with aclosing(stream_coaching(query, passages, history[-6:], metrics)) as stream:
+            async with aclosing(stream_coaching(lookup if scope == "partial" else query, passages, history[-6:], metrics)) as stream:
                 async for text in stream:
                     if "llm_first_ms" not in metrics:
                         metrics["llm_first_ms"] = round(1000 * (perf_counter() - started), 1)
                         metrics["llm_usable_ms"] = round(1000 * (perf_counter() - metrics.get("turn_started", started)), 1)
+                    answer.append(text)
                     yield text_event(text)
             metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
+            sources = supporting_sources("".join(answer), passages)
+            metrics["cited_passages"] = len(sources)
             yield explanation(
-                "I looked up relevant coaching guidance in the sales playbook.",
-                sources=[passage.reference() for passage in passages],
+                "The quoted guidance appears in the playbook." if sources else "Playbook passages informed this coaching reply.",
+                **({"sources": sources} if sources else {}),
             )
         else:
-            yield text_event(
-                "I couldn’t find a relevant example in the sales playbook. "
-                "Tell me a little more about the sales situation, or try a practice scenario."
-            )
+            metrics["answer_scope"] = "unsupported"
+            yield text_event(UNSUPPORTED if scope != "partial" else VERIFY)
             yield explanation("The sales playbook search found insufficient material for this question.")
         yield {"type": "outcome", "progress": progress, "route": "RAG"}
         return
@@ -178,14 +208,15 @@ async def tutor_events(
             started = perf_counter()
             yield {"type": "evaluating"}
             # Use the same playbook inputs on every attempt at this scenario.
-            passages = search_playbook(scenario.question, limit=2, mode="keyword")
+            passages = search_playbook(scenario.question, limit=2, mode="legacy-keyword")
             assessed = await assess_answer(scenario.id, scenario.document, query, metrics, passages=passages)
             metrics["llm_ms"] = round(1000 * (perf_counter() - started), 1)
             raw_rubric = scenario.document.partition("Rubric/Key Points:")[2].strip()
-            levels = {item.id: item.level for item in assessed.criteria}
+            score = assessment_score(assessed, progress.weights)
             feedback = {
                 **assessed.model_dump(),
-                "score": weighted_score(levels, progress.weights) if levels.keys() == progress.weights.keys() else None,
+                "score": score,
+                "assessment_verified": getattr(assessed, "assessment_verified", True),
                 "rubric": [point for point in re.split(r"(?:^|\s)\d+\.\s+", raw_rubric) if point],
                 "weights": progress.weights,
                 "labels": LABELS,
@@ -193,7 +224,8 @@ async def tutor_events(
             }
             previous = progress.last_attempt
             comparison_line = ""
-            if previous and previous["feedback"]["score"] is not None and feedback["score"] is not None:
+            if (previous and previous["feedback"].get("assessment_verified")
+                    and previous["feedback"]["score"] is not None and score is not None):
                 comparison = compare_attempts(previous["feedback"], feedback, previous["transcript"])
                 feedback["comparison"] = comparison
                 improvement = next((item for item in comparison["criteria"] if item["improved"]), None)
@@ -208,6 +240,13 @@ async def tutor_events(
             coaching = getattr(assessed, "coaching_text", "") or coaching
             if assessed.insufficient_evidence:
                 coaching = f"I didn’t hear enough to assess that response. {assessed.retry_instruction}"
+            ordinary = scenario.id in progress.ordinary_feedback_ids
+            if ordinary:
+                if score is None:
+                    coaching = "I couldn’t verify a score for that response. You can try the objection again."
+                else:
+                    coaching = f"Your response scored {score} percent. {assessed.strength}".strip()
+                feedback["coaching_condition"] = "ordinary"
             attempt = {
                 "id": uuid4().hex, "round_id": progress.round_id, "scenario": progress.scenario,
                 "scenario_number": len(progress.asked_ids), "attempt_number": progress.attempt_number,
@@ -215,11 +254,14 @@ async def tutor_events(
                 "feedback": feedback, "coaching": coaching, "graded_at": datetime.now(timezone.utc).isoformat(),
                 "grading_model": metrics.get("llm_model", GROQ_GRADER_MODEL), "grading_prompt_version": GRADING_PROMPT_VERSION,
                 "anchors": ANCHORS,
+                "coaching_condition": "ordinary" if ordinary else "targeted",
             }
             metrics["practice_attempt"] = progress.attempt_number
-            quiz = replace(progress, phase="feedback", last_attempt=attempt)
+            quiz = replace(progress, phase="feedback", last_attempt=attempt,
+                           completed_ids=tuple(dict.fromkeys((*progress.completed_ids, scenario.id))))
             yield text_event(coaching)
-            yield explanation(assessed.primary_weakness or coaching, sources=feedback["sources"])
+            yield explanation(coaching if ordinary else assessed.primary_weakness or coaching,
+                              sources=[] if ordinary else feedback["sources"])
             yield {"type": "quiz", "content": public_progress(quiz, catalog)}
             yield {"type": "outcome", "progress": quiz, "route": "RAG", "attempt": attempt}
             return
@@ -231,7 +273,11 @@ async def tutor_events(
             yield text_event("Start a new practice round to continue.")
         else:
             if action == "start" or not progress:
-                quiz = QuizProgress((), None, uuid4().hex, configured_weights(), None)
+                order, ordinary = practice_plan(catalog)
+                quiz = QuizProgress((), None, uuid4().hex, configured_weights(), None,
+                                    scenario_ids=order, ordinary_feedback_ids=ordinary)
+            elif quiz.active_id not in quiz.completed_ids:
+                quiz = replace(quiz, skipped_ids=(*quiz.skipped_ids, quiz.active_id))
             quiz, prompt = advance_scenario(catalog, quiz)
             yield text_event(prompt)
     else:

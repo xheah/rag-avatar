@@ -253,6 +253,7 @@ def test_text_practice_drawers_and_completed_round(practice_server, text_browser
         expect(summary).to_be_visible()
         expect(summary).to_contain_text("Practice complete")
         expect(summary).to_contain_text("3 responses assessed")
+        expect(summary).to_contain_text("2 completed · 8 skipped · 0 unfinished")
         expect(summary).to_contain_text("0%")
         expect(summary).to_contain_text("75%")
         expect(summary.get_by_text("Scenario 3", exact=False)).to_have_count(0)
@@ -457,6 +458,16 @@ def test_reload_opens_ready_screen_and_keeps_practice_history(practice_server, t
         expect(page.get_by_role("button", name="End practice")).to_have_count(0)
         expect(page.get_by_label("Nathan’s speech captions")).to_have_count(0)
 
+        page.get_by_role("button", name="Resume practice").click()
+        expect(page.get_by_role("button", name="Review feedback")).to_be_visible()
+        page.get_by_role("button", name="Retry objection").click()
+        expect(page.get_by_text("Attempt 2", exact=True)).to_be_visible()
+        page.reload()
+        page.get_by_role("button", name="Resume practice").click()
+        expect(page.get_by_text("Attempt 2", exact=True)).to_be_visible()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+        page.reload()
+
         send_text(page, "How do I handle a price objection?")
         expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("Ask what outcome would justify a higher price.")
         page.get_by_role("button", name="Start practice").click()
@@ -464,6 +475,59 @@ def test_reload_opens_ready_screen_and_keeps_practice_history(practice_server, t
         expect(page.get_by_role("group", name="Practice progress").get_by_text("Attempt 1", exact=True)).to_be_visible()
     finally:
         page.close()
+
+
+def test_video_token_failure_keeps_rive_and_practice_available(practice_server, text_browser):
+    url, _, _ = practice_server
+    page = text_browser.new_page()
+    try:
+        page.route("**/api/avatar/video", lambda route: route.fulfill(status=502, json={"detail": "Unavailable"}))
+        page.goto(url)
+        page.get_by_label("Call settings").click()
+        page.get_by_role("button", name="Photorealistic").click()
+        expect(page.get_by_text("Couldn’t start the video avatar. The animated avatar is ready.")).to_be_visible()
+        expect(page.locator(".avatar-frame__video")).to_be_hidden()
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_role("button", name="Start practice").click()
+        expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("too expensive")
+    finally:
+        page.close()
+
+
+def test_practice_can_be_recovered_in_a_fresh_browser_context(practice_server, text_browser, monkeypatch):
+    url, _, _ = practice_server
+    monkeypatch.setenv("TUTOR_SESSION_SECRET", "isolated-recovery-fixture-" * 2)
+    owner, replacement = text_browser.new_page(), text_browser.new_page()
+
+    def open_practice_data(page):
+        page.get_by_label("Call settings").click()
+        page.get_by_role("button", name="Practice data").click()
+        return page.get_by_role("dialog", name="Practice data")
+
+    try:
+        owner.goto(url)
+        owner.get_by_role("button", name="Spoken replies").click()
+        owner.get_by_role("button", name="Start practice").click()
+        expect(owner.get_by_text("Scenario 1 of 10", exact=True)).to_be_visible()
+        send_text(owner, "I would acknowledge the price and ask about value.")
+        expect(owner.get_by_role("button", name="Review feedback")).to_be_visible()
+        settings = open_practice_data(owner)
+        settings.get_by_role("button", name="Generate recovery code").click()
+        issued = settings.get_by_label("Your new recovery code")
+        expect(issued).to_be_visible()
+        code = issued.input_value()
+        assert len(code) == 43
+
+        replacement.goto(url)
+        fresh_settings = open_practice_data(replacement)
+        fresh_settings.get_by_label("Enter an existing recovery code").fill(code)
+        fresh_settings.get_by_role("button", name="Recover practice").click()
+        replacement.get_by_role("button", name="Resume practice").click()
+        replacement.get_by_role("button", name="Review feedback").click()
+        expect(replacement.get_by_role("dialog", name="Assessment feedback")).to_contain_text("50%")
+    finally:
+        owner.close()
+        replacement.close()
 
 
 def test_drawer_slides_from_screen_edge_and_restores_focus(practice_server, text_browser):

@@ -514,6 +514,41 @@ describe('App — streamGenRef stale-audio guard (Fix #5)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('App — SSE event handling', () => {
+  it('ignores adaptive audio from before the committed revision and from an obsolete revision', async () => {
+    const scenario = {
+      id: 'adaptive_price_01', version: '1.0', title: 'Pricing and return',
+      role: 'Operations Director', organization: 'Fixture Company', briefing: 'Compare two offers.',
+      objective: 'Find out what would justify the difference.',
+    };
+    const samples = new Float32Array(441).fill(0.25);
+    const stalePcm = Buffer.from(samples.buffer).toString('base64');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      if (url === '/api/adaptive/scenarios') return { ok: true, json: async () => ({ enabled: true, scenarios: [scenario] }) };
+      if (url === '/api/adaptive/session') return { ok: true, json: async () => ({ conversation: null }) };
+      if (url !== '/api/adaptive/turn') return { ok: false };
+      const request = JSON.parse(options.body);
+      const tags = { client_turn_id: request.turn_id, conversation_id: request.adaptive.conversation_id };
+      return makeFakeStream([
+        { ...tags, type: 'audio_chunk', revision: 1, content: stalePcm },
+        { ...tags, type: 'adaptive', revision: 1, content: {
+          id: tags.conversation_id, revision: 1, scenario, difficulty: 'intermediate',
+          events: [], termination: null, assessment: null,
+        } },
+        { ...tags, type: 'chunk', revision: 0, format: 'text', content: 'Obsolete reply.' },
+        { ...tags, type: 'audio_chunk', revision: 0, content: stalePcm },
+        { ...tags, type: 'chunk', revision: 1, format: 'text', content: 'The current prospect reply.' },
+        { ...tags, type: 'done', revision: 1, status: 'complete' },
+      ]);
+    });
+    const App = await importApp();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Adaptive Role-play (experimental)' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start role-play' })); });
+    expect(screen.getByLabelText('Nathan’s speech captions')).toHaveTextContent('The current prospect reply.');
+    expect(screen.queryByText('Obsolete reply.')).not.toBeInTheDocument();
+    expect(audioSources).toHaveLength(0);
+  });
+
   it('keeps the text reply when no audio arrives', async () => {
     setupFetch([{ type: 'chunk', content: '<speech>Try acknowledging the concern first.</speech>' }]);
     const App = await importApp();
@@ -526,18 +561,20 @@ describe('App — SSE event handling', () => {
   });
 
   it('cancels a pending reply and accepts another message', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const turnFetch = vi.fn()
       .mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       }))
       .mockResolvedValueOnce(makeFakeStream([{ type: 'chunk', content: 'The next reply.' }]));
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => url === '/api/chat_stream'
+      ? turnFetch(url, options) : Promise.resolve({ ok: false, status: 404 }));
     const App = await importApp();
     render(<App />);
 
     await sendViaEnter('First message');
     expect(screen.getByRole('status')).toHaveTextContent('Preparing reply');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel reply' })); });
-    expect(fetchSpy.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(turnFetch.mock.calls[0][1].signal.aborted).toBe(true);
     expect(screen.getByText('Reply canceled.')).toBeInTheDocument();
 
     await sendViaEnter('Second message');
@@ -628,9 +665,10 @@ describe('App — SSE event handling', () => {
   });
 
   it('shows live transcription, submits speech, and lets another utterance interrupt audio', async () => {
+    const samples = new Float32Array(44100 / 2).fill(0.2);
     const fetchSpy = setupFetch([
       { type: 'chunk', content: '<speech>Here’s your next scenario.</speech>' },
-      { type: 'audio_chunk', content: 'AAAAAA==' },
+      { type: 'audio_chunk', content: Buffer.from(samples.buffer).toString('base64') },
     ]);
     const App = await importApp();
     const { MicVAD } = await import('@ricky0123/vad-web');
@@ -655,7 +693,10 @@ describe('App — SSE event handling', () => {
     expect(screen.getByLabelText('Live transcript')).toHaveTextContent('Start');
     await act(async () => { transcript('Start quiz', true); });
     expect(await screen.findByLabelText('Your speech captions')).toHaveTextContent('Start quiz');
-    expect(screen.getByRole('status')).toHaveTextContent('Nathan speaking');
+    expect(screen.getByRole('status')).toHaveTextContent('Preparing reply');
+    const { context, start } = audioSources.at(-1);
+    context.currentTime = start.mock.calls[0][0] + 0.02;
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Nathan speaking'));
 
     await act(async () => {
       const detector = MicVAD.new.mock.calls.at(-1)[0];
@@ -758,16 +799,18 @@ describe('App — SSE event handling', () => {
   });
 
   it('sends the same turn ID when retrying and keeps the original user message', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const turnFetch = vi.fn()
       .mockResolvedValueOnce(makeFakeStream([{ type: 'error', message: 'Try again.' }]))
       .mockResolvedValueOnce(makeFakeStream([{ type: 'chunk', format: 'text', content: 'The reply.' }]));
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => url === '/api/chat_stream'
+      ? turnFetch(url, options) : Promise.resolve({ ok: false, status: 404 }));
     const App = await importApp();
     render(<App />);
     await sendViaEnter('My answer');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry reply' })); });
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).turn_id)
-      .toBe(JSON.parse(fetchSpy.mock.calls[1][1].body).turn_id);
+    expect(turnFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(turnFetch.mock.calls[0][1].body).turn_id)
+      .toBe(JSON.parse(turnFetch.mock.calls[1][1].body).turn_id);
     expect(await screen.findByText('The reply.')).toBeVisible();
     openTranscript();
     expect(screen.getAllByRole('article', { name: 'You' })).toHaveLength(1);
@@ -779,7 +822,8 @@ describe('App — SSE event handling', () => {
     render(<App />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spoken replies' })); });
     await sendViaEnter('Quiet practice');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).speak).toBe(false);
+    const [, request] = fetchSpy.mock.calls.find(([url]) => url === '/api/chat_stream');
+    expect(JSON.parse(request.body).speak).toBe(false);
     expect(await screen.findByText('A silent reply.')).toBeVisible();
     expect(screen.queryByText('Audio unavailable for this reply.')).toBeNull();
   });

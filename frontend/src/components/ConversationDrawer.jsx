@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, X } from 'lucide-react';
 import { IconButton } from './CallStage';
 import { TutorMessage } from './TutorMessage';
+import { PracticeData } from './PracticeData';
+import { AdaptiveBrief, AdaptiveReview, AdaptiveSetup } from './AdaptiveRoleplay';
 
 const titles = {
   transcript: 'Transcript',
@@ -10,6 +12,10 @@ const titles = {
   scenario: 'Current scenario',
   feedback: 'Assessment feedback',
   summary: 'Practice summary',
+  practiceData: 'Practice data',
+  adaptiveSetup: 'Adaptive Role-play',
+  adaptiveBrief: 'Scenario briefing',
+  adaptiveReview: 'Role-play coaching',
 };
 
 const signed = value => value > 0 ? `+${value}` : String(value);
@@ -68,6 +74,16 @@ function Comparison({ comparison }) {
 function AssessmentDetails({ message, previousAttempts = [] }) {
   const feedback = message.assessment;
   const { score, strength, primary_weakness: weakness, retry_instruction: instruction } = feedback;
+  if (feedback.coaching_condition === 'ordinary') return (
+    <div className="assessment">
+      {score == null ? <p>Overall score unavailable for this attempt.</p> : <p className="assessment-score">{score}%</p>}
+      {score != null && strength && <section><h3>What worked</h3><p>{strength}</p></section>}
+      {message.transcript && <DrawerDisclosure title="Your response"><p>{message.transcript}</p></DrawerDisclosure>}
+      {!!previousAttempts.length && <DrawerDisclosure title="Previous attempts">
+        {previousAttempts.map(attempt => <AttemptDisclosure key={attempt.key} message={attempt} />)}
+      </DrawerDisclosure>}
+    </div>
+  );
   return (
     <div className="assessment">
       {score == null ? <p>Overall score unavailable for this attempt.</p> : <p className="assessment-score">{score}%</p>}
@@ -84,7 +100,7 @@ function AssessmentDetails({ message, previousAttempts = [] }) {
       </section>}
       <div className="drawer-disclosures">
         {feedback.comparison && <Comparison comparison={feedback.comparison} />}
-        {!!feedback.criteria?.length && <DrawerDisclosure title="Competency breakdown">
+        {feedback.assessment_verified !== false && !!feedback.criteria?.length && <DrawerDisclosure title="Competency breakdown">
           <ul className="assessment-criteria">
             {feedback.criteria.map(item => <li key={item.id}>
               <div className="assessment-criteria__heading">
@@ -122,6 +138,8 @@ function AttemptDisclosure({ message }) {
 
 export function ConversationDrawer({
   view: requestedView, onClose, messages, chatLog, onScroll, quiz, busy, onSkip, assessed, assessments, reviewed, onHistory, onTranscript, onConfirmClear,
+  sessionId,
+  adaptiveSetup, adaptiveConversation, onAdaptiveEvidence, transcriptTurn, adaptiveTranscript = false,
 }) {
   const dialog = useRef(null);
   const closeButton = useRef(null);
@@ -145,6 +163,13 @@ export function ConversationDrawer({
   useEffect(() => {
     if (requestedView) (requestedView === 'clear' ? cancelButton : closeButton).current?.focus();
   }, [requestedView]);
+
+  useEffect(() => {
+    if (requestedView !== 'transcript' || transcriptTurn == null) return;
+    const target = document.getElementById(`adaptive-event-${transcriptTurn}`);
+    target?.scrollIntoView({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }, [requestedView, transcriptTurn]);
 
   useEffect(() => {
     if (!closing) return;
@@ -173,7 +198,7 @@ export function ConversationDrawer({
         </header>
         {view === 'transcript' ? (
           <>
-            {!!reviewed.length && <div className="transcript-tools">
+            {!adaptiveTranscript && !!reviewed.length && <div className="transcript-tools">
               <button className="button" type="button" onClick={onHistory}>Practice history</button>
             </div>}
           <div role="log" aria-label="Chat messages" className="chat-log" ref={chatLog} tabIndex={0} onScroll={onScroll}>
@@ -183,8 +208,13 @@ export function ConversationDrawer({
           </>
         ) : (
           <div className="drawer-content">
+            {view === 'practiceData' && <PracticeData sessionId={sessionId} busy={busy || closing} />}
+            {view === 'adaptiveSetup' && adaptiveSetup && <AdaptiveSetup {...adaptiveSetup} />}
+            {view === 'adaptiveBrief' && adaptiveConversation && <AdaptiveBrief scenario={adaptiveConversation.scenario} />}
+            {view === 'adaptiveReview' && adaptiveConversation && <AdaptiveReview
+              conversation={adaptiveConversation} onEvidence={onAdaptiveEvidence} />}
             {view === 'clear' && <>
-              <p id="clear-chat-summary">This deletes this session’s transcript and saved practice attempts. You’ll return to the ready screen.</p>
+              <p id="clear-chat-summary">This deletes this session’s transcript, saved practice attempts and role-plays. You’ll return to the ready screen.</p>
               <div className="drawer-actions">
                 <button type="button" className="button" ref={cancelButton} onClick={onClose}>Cancel</button>
                 <button type="button" className="button destructive-button" disabled={busy} onClick={onConfirmClear}>Delete history</button>
@@ -199,7 +229,8 @@ export function ConversationDrawer({
             )}
             {view === 'feedback' && assessed && <>
               <p className="drawer-meta">Scenario {assessed.assessmentNumber} · Attempt {assessed.attemptNumber}</p>
-              <AssessmentDetails message={assessed} previousAttempts={assessments.slice(0, -1).reverse()} />
+              <AssessmentDetails message={assessed} previousAttempts={assessments.slice(0, -1)
+                .filter(attempt => attempt.assessmentNumber === assessed.assessmentNumber).reverse()} />
             </>}
             {view === 'history' && <>
               <button type="button" className="button button--quiet drawer-back" onClick={onTranscript}>
@@ -212,6 +243,8 @@ export function ConversationDrawer({
             {view === 'summary' && (
               <>
                 <p className="drawer-meta">{quiz?.phase === 'complete' ? 'Practice complete' : 'Practice ended'}</p>
+                {quiz?.completed_count != null && <p>{quiz.completed_count} completed · {quiz.skipped_count} skipped ·{' '}
+                  {quiz.total - quiz.completed_count - quiz.skipped_count} unfinished</p>}
                 <p>{assessments.length ? `${assessments.length} ${assessments.length === 1 ? 'response' : 'responses'} assessed`
                   : 'No responses were assessed in this round.'}</p>
                 {assessments.length > 0 && <ol className="summary-results">{assessments.map(message => (

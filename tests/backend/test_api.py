@@ -15,6 +15,18 @@ from src.utils.state import app_state
 from tests.practice_helpers import assessment
 
 
+async def test_chat_bounds_body_and_answer_length(async_client):
+    async def chunks():
+        for _ in range(3):
+            yield b" " * (40 * 1024)
+
+    oversized = await async_client.post("/api/chat_stream", content=chunks(), headers={"Content-Type": "application/json"})
+    assert oversized.status_code == 413
+    for text in (" ", "a" * 4001):
+        response = await async_client.post("/api/chat", json={"action": "answer", "message": text})
+        assert response.status_code == 422
+
+
 def events(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
 
@@ -232,6 +244,7 @@ class TestTutorAPI:
 
     async def test_clear_deletes_history_and_quiz(self, async_client):
         session = "clear-practice"
+        await send(async_client, session, "Hello")
         await send(async_client, session, "Start quiz")
         assert app_state.get_history(session)
         response = await async_client.post("/api/clear", json={"session_id": session})
@@ -244,6 +257,7 @@ class TestTutorAPI:
             assert "legacy" in question
             assert passages[0].id == "migration-risk"
             yield "Start by identifying the systems and integrations that must keep working."
+            yield " Ask which integrations, data, users, and downtime constraints are most important."
 
         monkeypatch.setattr("src.tutor.stream_coaching", fake_coach)
         grounded = await send(async_client, "grounding", "How should I migrate off a legacy tool?")
@@ -266,9 +280,25 @@ class TestTutorAPI:
             result = await send(second, "same-client-label", "Hello", endpoint="/api/chat")
             assert result["quiz"] is None
             assert result["route"] == "CHAT"
+            assert (await second.get("/api/practice/same-client-label")).json()["quiz"] is None
+            await second.post("/api/clear", json={"session_id": "same-client-label"})
+            assert (await first.get("/api/practice/same-client-label")).json()["quiz"]["scenario_id"] == "scenario_1"
 
 
 class TestTurnLifecycle:
+    async def test_grade_canceled_before_text_opens_no_speech_connection(self, async_client, monkeypatch):
+        async def wait_for_cancel(*args, **kwargs):
+            await asyncio.sleep(10)
+
+        speech = AsyncMock()
+        monkeypatch.setattr("src.tutor.assess_answer", wait_for_cancel)
+        monkeypatch.setattr("src.turns.speak", speech)
+        await send(async_client, "tts-guard", "", action="start")
+        async with aclosing(turn_events("I would ask about ROI.", "tts-guard", action="answer", audio=True)) as stream:
+            assert (await anext(stream))["type"] == "evaluating"
+            speech.assert_not_awaited()
+        speech.assert_not_awaited()
+
     async def test_speech_receives_targeted_coaching(self, async_client, monkeypatch):
         batches = []
 

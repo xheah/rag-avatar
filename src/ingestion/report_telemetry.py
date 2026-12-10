@@ -52,6 +52,42 @@ def shared_usage(usage, intervals, start, stop):
             usage[key] += units * overlap / (ended - began)
 
 
+def adaptive_report(events, browser, media, prices):
+    by_action = defaultdict(list)
+    conversations = set()
+    for event in events:
+        if event["event"] == "server_turn" and event.get("route") == "ADAPTIVE":
+            by_action[event.get("action", "unknown")].append(event)
+            if event.get("adaptive_conversation"):
+                conversations.add(event["adaptive_conversation"])
+    summary = {}
+    for action, turns in sorted(by_action.items()):
+        usage, statuses, models = Counter(), Counter(), Counter()
+        response, interrupted, durations = [], [], []
+        for turn in turns:
+            metrics = turn["metrics"]
+            durations.append(metrics["turn_ms"])
+            statuses[turn["status"]] += 1
+            if model := metrics.get("llm_model"):
+                models[model] += 1
+            usage.update({"groq_input_token": metrics.get("prompt_tokens", 0),
+                          "groq_output_token": metrics.get("completion_tokens", 0),
+                          "cartesia_character": metrics.get("tts_characters", 0)})
+            sample = browser.get(turn.get("client_turn_id"), {})
+            if "first_audio_ms" in sample:
+                response.append(sample.get("speech_end_before_request_ms", 0) + sample["first_audio_ms"])
+            if sample.get("output_ceased_ms", -1) >= sample.get("interrupted_ms", math.inf):
+                interrupted.append(sample["output_ceased_ms"] - sample["interrupted_ms"])
+            start = turn["started"]
+            stop = max(turn["at"], start + sample.get("end_ms", 0) / 1000)
+            shared_usage(usage, media.get(turn.get("session"), ()), start, stop)
+        summary[action] = {
+            "statuses": dict(statuses), "model_counts": dict(models), "usage": dict(usage), "estimated_cost": cost(usage, prices),
+            "server_turn": latency(durations), "browser_response": latency(response), "browser_interruption": latency(interrupted),
+        }
+    return {"conversations": len(conversations), "actions": summary}
+
+
 def report(events, prices):
     media = provider_coverage(events)
     browser = {event["client_turn_id"]: event for event in events
@@ -127,6 +163,7 @@ def report(events, prices):
         "voice_response": latency(response), "interruption": latency(interruption),
         "request_to_audio": latency([event["first_audio_ms"] for event in replies if "first_audio_ms" in event]),
         "events": dict(counters), "unpriced_units": sorted(set(RATES) - prices.keys()),
+        "adaptive_roleplay": adaptive_report(events, browser, media, prices),
         "practice_rounds": summaries, "mean_completed_cost_by_avatar": averages,
         "simli_minus_rive": averages["simli"] - averages["rive"] if all(x is not None for x in averages.values()) else None,
     }

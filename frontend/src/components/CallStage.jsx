@@ -8,7 +8,7 @@ export function IconButton({ label, tooltip = label, children, className = '', .
     data-tooltip={tooltip} {...props}>{children}</button>;
 }
 
-function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line, onTranscript }) {
+function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line, onTranscript, adaptive }) {
   const [spoken, setSpoken] = useState('');
   useEffect(() => {
     if (!active) return;
@@ -30,7 +30,7 @@ function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line
   const text = transcript || spoken || line?.text;
   if (!text) return null;
   const readable = !spoken && !transcript && line?.speaker === 'Nathan';
-  const longReply = readable && text.length > 180;
+  const longReply = readable && text.length > (adaptive ? 115 : 180);
   return (
     <div className="speech-caption" data-speaker={speaker} data-readable={readable}>
       <div className="caption-heading">
@@ -45,13 +45,13 @@ function SpeechCaptions({ active, readCaption, onSpokenCaption, transcript, line
   );
 }
 
-function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, asking, busy }) {
+function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, asking, busy, maxLength = 4000 }) {
   useEffect(() => { composerInput.current?.focus({ preventScroll: true }); }, [composerInput]);
   return (
     <form id="stage-composer" className="stage-composer" onSubmit={onSubmit}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
       <div className="stage-composer__input" data-draft={inputValue}>
-        <textarea rows={1} maxLength={4000} ref={composerInput} aria-label="Your response"
+        <textarea rows={1} maxLength={maxLength} ref={composerInput} aria-label="Your response"
           placeholder={asking ? 'Ask Nathan a question…' : 'Type a response…'} value={inputValue}
           onChange={event => onInput(event.target.value)}
           onKeyDown={event => {
@@ -68,8 +68,10 @@ function Composer({ composerInput, inputValue, onInput, onSubmit, onClose, askin
 export function CallStage({
   avatar, mode, videoStage, status, statusLabel, voiceActive, micReady, micAvailable, speechActive, voiceError, onMic,
   spokenReplies, onSound, captions, onCaptions, readCaption, onSpokenCaption, transcript, line, onAvatar, videoNotice,
-  needsPlay, onPlay, busy, replyState, onStop, practicing, asking, onStart, onEnd,
-  keyboardOpen, keyboardControl, onKeyboard, composer, context, practiceActions, themeLabel, onTheme, onClear, feedback, onRetry,
+  needsPlay, onPlay, busy, replyState, onStop, practicing, asking, onStart, onEnd, onResume, resumePhase,
+  adaptive = false, canRespond = true,
+  keyboardOpen, keyboardControl, onKeyboard, composer, context, practiceActions, themeLabel, onTheme, onClear,
+  onManagePractice, feedback, onRetry,
   onTranscript, announcement,
 }) {
   const settings = useRef(null);
@@ -94,7 +96,7 @@ export function CallStage({
   const ThemeIcon = themeLabel === 'Dark mode' ? Moon : Sun;
   const micLabel = !micAvailable ? 'Microphone unavailable' : voiceActive ? 'Turn mic off' : 'Turn mic on';
   const micState = !micAvailable ? 'Mic unavailable' : micReady ? 'Mic on' : voiceActive ? 'Connecting' : 'Mic off';
-  const showStart = !practicing && !asking && replyState === 'idle';
+  const showStart = !adaptive && !practicing && !asking && replyState === 'idle';
   const showFallback = line?.speaker === 'Nathan' && line.textOnly;
 
   return (
@@ -123,8 +125,8 @@ export function CallStage({
 
         {(captions || showFallback) && <SpeechCaptions key={replyState === 'speaking' ? 'playing' : 'quiet'}
           active={captions && replyState === 'speaking'} readCaption={readCaption} onSpokenCaption={onSpokenCaption}
-          transcript={captions ? transcript : ''} line={line} onTranscript={onTranscript} />}
-        {keyboardOpen && <Composer {...composer} asking={asking} busy={busy} onClose={closeKeyboard} />}
+          transcript={captions ? transcript : ''} line={line} onTranscript={onTranscript} adaptive={adaptive} />}
+        {keyboardOpen && canRespond && <Composer {...composer} asking={asking} busy={busy} onClose={closeKeyboard} />}
 
         {practiceActions}
         <div className="stage-controls">
@@ -142,6 +144,7 @@ export function CallStage({
               <Captions size={19} aria-hidden="true" />
             </IconButton>
             <IconButton ref={keyboardControl} label="Type a response" className="typing-control"
+              disabled={!canRespond}
               aria-expanded={keyboardOpen} aria-controls={keyboardOpen ? 'stage-composer' : undefined}
               onClick={() => onKeyboard(!keyboardOpen)}>
               <Keyboard size={19} aria-hidden="true" />
@@ -174,6 +177,9 @@ export function CallStage({
                 <button className="settings-option" type="button" onClick={() => { closeSettings(); onClear(); }}>
                   Clear chat
                 </button>
+                <button className="settings-option" type="button" onClick={() => { closeSettings(); onManagePractice(); }}>
+                  Practice data
+                </button>
               </div>
             </details>
             <div className="call-actions">
@@ -181,7 +187,7 @@ export function CallStage({
                 <IconButton label={replyState === 'speaking' ? 'Stop reply' : 'Cancel reply'} onClick={onStop}>
                   <Square size={16} aria-hidden="true" />
                 </IconButton>
-              ) : practicing ? <IconButton label="End practice" className="end-control" disabled={busy} onClick={onEnd}>
+              ) : practicing ? <IconButton label={adaptive ? 'End conversation' : 'End practice'} className="end-control" disabled={busy} onClick={onEnd}>
                   <PhoneOff size={19} aria-hidden="true" />
                 </IconButton>
                 : null}
@@ -189,6 +195,9 @@ export function CallStage({
           </div>
           {showStart && <button className="button start-control" type="button" disabled={busy} onClick={onStart}>
             <Play size={16} aria-hidden="true" />Start practice
+          </button>}
+          {showStart && onResume && <button className="button" type="button" disabled={busy} onClick={onResume}>
+            {['complete', 'ended'].includes(resumePhase) ? 'View last round' : 'Resume practice'}
           </button>}
         </div>
       </div>

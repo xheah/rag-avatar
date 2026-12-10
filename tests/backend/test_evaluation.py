@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from src.ingestion.human_evaluation import evaluate, import_ratings, quadratic_kappa, spearman, template
+from src.ingestion.human_evaluation import absolute_agreement_icc, evaluate, import_ratings, paired_changes, quadratic_kappa, spearman, template
 from src.ingestion.report_telemetry import report
 from src.rubric import ANCHORS, DEFAULT_WEIGHTS
 
@@ -13,6 +13,34 @@ def test_rank_and_ordinal_agreement():
     assert quadratic_kappa([0, 2, 4], [0, 2, 4]) == 1
     assert quadratic_kappa([0, 4], [4, 0]) == -1
     assert quadratic_kappa([2], [2]) is None
+    assert absolute_agreement_icc([[40, 50], [50, 60], [60, 70]]) == pytest.approx(2 / 3)
+    assert absolute_agreement_icc([[50, 50], [50, 50]]) is None
+    assert absolute_agreement_icc([[50, 60]]) is None
+
+
+def test_paired_changes_use_participant_differences_and_keep_assignment_private():
+    items = []
+    ratings = []
+    for condition, after in (("ordinary", 2), ("targeted", 3)):
+        for attempt, level in ((2, after), (1, 1)):
+            items.append({"id": f"{condition}-{attempt}", "anchors": ANCHORS, "weights": DEFAULT_WEIGHTS,
+                          "analysis": {"attempt_number": attempt, "participant": "p1", "pair": condition,
+                                       "condition": condition}})
+            ratings.append({"levels": dict.fromkeys(ANCHORS, level)})
+    result = paired_changes(items, ratings)
+    assert result["ordinary"]["mean_participant_change"] == 25
+    assert result["targeted"]["mean_participant_change"] == 50
+    assert result["targeted_minus_ordinary"] == {"participants": 1, "mean_difference": 25}
+    assert all("analysis" not in row for row in template({"dataset_id": "d", "split": "development", "items": items})["ratings"])
+
+
+def test_retrieval_metrics_use_multiple_relevant_passages(monkeypatch):
+    from types import SimpleNamespace
+    from src.vectorstore.evaluate import evaluate as retrieval_metrics
+
+    monkeypatch.setattr("src.vectorstore.evaluate.search_playbook", lambda *args, **kwargs: [SimpleNamespace(id="b")])
+    result = retrieval_metrics([{"question": "q1", "expected": ["b", "c"]}, {"question": "q2", "expected": None}], "keyword")
+    assert (result["hit_rate"], result["recall"], result["mrr"], result["false_positive_rate"]) == (1, 0.5, 1, 1)
 
 
 def test_independent_import_and_agreement():

@@ -70,6 +70,8 @@ COACHING_INSTRUCTION = """
     When the excerpts only partly answer the question, give the supported part and say
     what the rep should verify. When they don't support an answer, acknowledge the gap
     and ask one focused question if more context would help.
+    If a playbook sentence directly answers the question, you may use that sentence
+    verbatim as part of your spoken answer. The app attributes only exact excerpts.
     A question about a capability is not evidence that it exists. Use only verified facts
     from the supplied material when describing a product, competitor, price, certification,
     guarantee, or commitment. This applies inside suggested wording and examples too.

@@ -1,0 +1,170 @@
+[
+  {
+    "id": "adaptive_price_01",
+    "version": "1.0",
+    "persona_version": "1.0",
+    "rubric_version": "1.0",
+    "title": "Make the case for a higher price",
+    "role": "Operations Director",
+    "organization": "Harbourline Distribution",
+    "briefing": "Harbourline is comparing two workflow tools for its regional distribution team. Nathan leads operations and believes your offer costs more than the alternative.",
+    "objective": "Find out what would justify the difference and agree on a commercially sensible next step.",
+    "opening": [
+      "Your offer is more expensive. Before I consider it, I need to understand where the extra cost would pay off.",
+      "The other tool comes in quite a bit cheaper. What am I buying with the difference?",
+      "The lower quote is easier to defend. I’m listening, but I have a good reason to keep this simple."
+    ],
+    "constraints": [
+      "No unverified ROI, product guarantees or purchase approval in the call.",
+      "A discount alone does not solve the approval or return questions."
+    ],
+    "concerns": [
+      {
+        "id": "investment_justification",
+        "cue": "\\b(?:budget|fund(?:ing|s)?|justif\\w*|business case|price difference|cost difference|premium|cost comparison|total cost)\\b",
+        "specificity": "\\b(?:justify|threshold|compare|difference|approval|available|funding|cost|budget)\\b",
+        "response": "\\b(?:total cost|cost of ownership|line.by.line|compare.{0,35}(?:cost|support|implementation)|business case.{0,50}(?:cost|options|support|numbers))\\b",
+        "objection": "I need a fair comparison before I can explain the difference internally.",
+        "fact": "We do have an allocation for this. The problem is showing why the higher-priced option is worth using it.",
+        "addressed": "Putting both options on the same cost basis would give me something I can defend."
+      },
+      {
+        "id": "expected_return",
+        "cue": "\\b(?:roi|return|pay.?off|savings|baseline|value|metrics?|outcome|evidence|measure\\w*)\\b",
+        "specificity": "\\b(?:measure\\w*|payback|baseline|time|errors?|cost|number|return|evidence)\\b",
+        "response": "\\b(?:baseline|current figures|our numbers|your numbers|manual hours|rework data)\\b.{0,95}\\b(?:measure\\w*|estimate|check|track|compare|test|assumptions?|calculate)\\b|\\b(?:measure\\w*|estimate|check|track|compare|test|calculate)\\b.{0,95}\\b(?:baseline|current figures|your numbers|manual hours|rework data)\\b",
+        "objection": "I still don’t have a way to judge whether the expected return is realistic.",
+        "fact": "Rework is where we think we lose money, but we haven’t agreed on a baseline for it.",
+        "addressed": "Working from a real baseline and checking the assumptions would make the return estimate more useful."
+      },
+      {
+        "id": "decision_evidence",
+        "cue": "\\b(?:decision.maker|approv\\w*|cfo|finance director|sign.off|board|stakeholder|evidence)\\b",
+        "specificity": "\\b(?:who|which|criteria|evidence|approv\\w*|decision|finance)\\b",
+        "response": "\\b(?:cfo|finance director|finance|decision.maker|approver)\\b.{0,90}\\b(?:assumptions|evidence|numbers|baseline|review|criteria)\\b|\\b(?:assumptions|evidence|numbers|baseline|review|criteria)\\b.{0,90}\\b(?:cfo|finance director|finance|decision.maker|approver)\\b",
+        "objection": "Someone beyond operations has to stand behind this decision.",
+        "fact": "Our finance director signs off. She’ll want the source numbers and a clear account of the assumptions.",
+        "addressed": "If finance can check the inputs and assumptions, I’m comfortable involving them."
+      }
+    ],
+    "outcomes": [
+      {"id":"business_case","label":"Business-case review agreed","cue":"\\b(?:review|walk through|look at|share|send)\\b.{0,65}\\bbusiness case\\b|\\bbusiness case\\b.{0,65}\\b(?:review|walk through|share|send)\\b","requires":["investment_justification","expected_return"],"reply":"Yes, send me a short business case with the cost comparison and rework assumptions. I’ll review it with you before we decide whether to bring finance in."},
+      {"id":"finance_follow_up","label":"Finance follow-up agreed","cue":"\\b(?:meet\\w*|call|follow.up|discussion|bring|invite)\\b.{0,70}\\b(?:finance|cfo|decision.maker)\\b","requires":["expected_return","decision_evidence"],"reply":"Let’s set up a short call with finance. Send me the baseline and assumptions in advance so I can give them enough context."},
+      {"id":"evidence_agreed","label":"Evidence requirements agreed","cue":"\\b(?:agree|confirm|document|write down)\\b.{0,65}\\b(?:evidence|metrics|criteria|baseline|numbers)\\b","requires":["expected_return"],"reply":"We can agree on the evidence first. I’ll share a rework sample, and we can use it to check your cost assumptions before talking about a purchase."}
+    ],
+    "rubric": ["Diagnose the difference between available budget, acceptable price and defensible value.", "Use buyer-owned figures and transparent assumptions instead of guaranteed ROI.", "When appropriate, agree on evidence, a business-case review or access to finance without treating a discount as a complete answer."],
+    "playbook_ids": ["price-objection", "internal-approval"]
+  },
+  {
+    "id": "adaptive_competitor_01",
+    "version": "1.0",
+    "persona_version": "1.0",
+    "rubric_version": "1.0",
+    "title": "Displace an incumbent carefully",
+    "role": "IT Service Delivery Manager",
+    "organization": "Morrow Field Services",
+    "briefing": "Nathan operates the work-order platform for a field services business. The current supplier is established, and technicians rely on the platform every day.",
+    "objective": "Establish a credible reason to compare options and propose a safe way to learn more.",
+    "opening": [
+      "We already have a supplier, and changing it would cost us time. What would make it worth a look?",
+      "We’ve used the same platform for years. What would justify reopening that decision?",
+      "The current platform has its quirks, but the team knows it. I don’t have a mandate to start over."
+    ],
+    "constraints": [
+      "Keep the current service available during a test.",
+      "Use verified differences and a representative workflow. The buyer will not accept unsupported criticism of the incumbent."
+    ],
+    "concerns": [
+      {
+        "id": "switching_cost",
+        "cue": "\\b(?:switch\\w*|exit fee|migration cost|retrain\\w*|training|renewal|total cost|contract|transition cost)\\b",
+        "specificity": "\\b(?:training|exit|renewal|cost|contract|time|onboarding)\\b",
+        "response": "\\b(?:estimate|model|compare|include|map)\\b.{0,85}\\b(?:switching cost|training|retraining|onboarding|renewal|transition cost)\\b",
+        "objection": "Replacing it means more than comparing subscription prices.",
+        "fact": "The current contract renews in four months. Retraining our dispatchers is likely to cost us more time than the license change.",
+        "addressed": "Including dispatcher time and the renewal window makes that comparison more realistic."
+      },
+      {
+        "id": "implementation_disruption",
+        "cue": "\\b(?:disruption|downtime|roll.?back|parallel|cutover|dispatch|live workflow|pilot|implementation|read.only|sandbox)\\b",
+        "specificity": "\\b(?:dispatch|cutover|roll.?back|downtime|live|pilot|workflow|continuity)\\b",
+        "response": "\\b(?:pilot|test|trial|sandbox)\\b.{0,95}\\b(?:parallel|roll.?back|without switching|read.only|no live changes|isolat\\w*)\\b|\\b(?:parallel|roll.?back|read.only|isolat\\w*)\\b.{0,70}\\b(?:pilot|test|trial)\\b",
+        "objection": "I need to keep dispatch running while we find out whether another option fits.",
+        "fact": "Dispatch is the risky workflow. We can use a scrubbed batch of work orders for a test, but we cannot switch live assignments during business hours.",
+        "addressed": "A separate test that leaves live dispatch alone would let the team see it without committing to a cutover."
+      },
+      {
+        "id": "additional_value",
+        "cue": "\\b(?:value|difference|compare|criteria|benefit|feature|workflow|results?|scorecard)\\b",
+        "specificity": "\\b(?:compare|criterion|criteria|feature|workflow|result|measure\\w*)\\b",
+        "response": "\\b(?:same|representative|real|sample)\\b.{0,55}\\b(?:workflow|work orders?|task)\\b.{0,65}\\b(?:compare|criteria|measure|scorecard|verify)\\b|\\b(?:compare|measure|scorecard|verify)\\b.{0,75}\\b(?:workflow|work orders?|criteria)\\b",
+        "objection": "I need to see a difference in work the team actually does.",
+        "fact": "A lot of work orders come back with missing site details. Reducing that rework matters more to us than adding new dashboards.",
+        "addressed": "Checking the same work orders against one measure gives us a fair way to see whether it’s worth reconsidering."
+      }
+    ],
+    "outcomes": [
+      {"id":"technical_comparison","label":"Technical comparison agreed","cue":"\\b(?:agree|schedule|run|set up|plan)\\b.{0,65}\\b(?:technical comparison|side.by.side|technical review)\\b","requires":["switching_cost","implementation_disruption"],"reply":"Let’s set up a technical comparison. Start with our dispatch workflow and include the training and renewal implications in the review."},
+      {"id":"limited_pilot","label":"Limited pilot exploration agreed","cue":"\\b(?:agree|explore|schedule|run|plan|try|set up|propose)\\b.{0,65}\\b(?:pilot|trial)\\b","requires":["implementation_disruption"],"reply":"I’ll explore a limited pilot using the scrubbed work orders. Let’s agree what we need to see before we ask the team to change anything live."},
+      {"id":"credible_reconsideration","label":"Reason to reconsider identified","cue":"\\b(?:agree|document|confirm|test)\\b.{0,65}\\b(?:value|difference|criteria|reason|rework)\\b","requires":["additional_value","switching_cost"],"reply":"If you can document a credible drop in rework alongside the switching costs, I’ll reopen the review before renewal. That’s a concrete reason to look again."}
+    ],
+    "rubric": ["Respect the incumbent relationship and isolate the cost or risk of switching.", "Use buyer-specific workflows and verified comparisons instead of disparaging a competitor.", "Contain disruption and agree on a decision criterion before any pilot, cutover or contract decision."],
+    "playbook_ids": ["competitor-comparison", "migration-risk", "pilot-success"]
+  },
+  {
+    "id": "adaptive_timing_01",
+    "version": "1.0",
+    "persona_version": "1.0",
+    "rubric_version": "1.0",
+    "title": "Find a workable time to move",
+    "role": "Head of Operations",
+    "organization": "Northbank Facilities",
+    "briefing": "Nathan leads operations for a facilities business. He postponed a previous discussion about a new platform and says the organisation has little capacity for another change.",
+    "objective": "Separate timing from approval and implementation risk, then agree on a proportionate commitment or deferral.",
+    "opening": [
+      "It’s the wrong time for a new project. Before we set another meeting, I’d need a clear reason to keep it open.",
+      "I don’t think this is the time to take something else on. What would you need from us before we could even consider it?",
+      "Now isn’t a good window. The last time we made an exception, it turned into a project much sooner than we expected."
+    ],
+    "constraints": [
+      "No rollout commitment during the service transition.",
+      "Operations can discuss an option but cannot grant internal approval. A specific deferral can be a good outcome."
+    ],
+    "concerns": [
+      {
+        "id": "competing_priorities",
+        "cue": "\\b(?:timing|priorit\\w*|bandwidth|capacity|deadline|calendar|quarter|window|hold|wait|follow.up|freeze|transition)\\b",
+        "specificity": "\\b(?:priorit\\w*|calendar|quarter|window|capacity|event|transition|deadline|when)\\b",
+        "response": "\\b(?:after|once|until|around)\\b.{0,60}\\b(?:transition|handover|quarter|deadline|freeze)\\b.{0,60}\\b(?:follow.up|check.in|revisit|touch base|meet)\\b|\\b(?:follow.up|check.in|revisit|touch base)\\b.{0,60}\\b(?:after|once|around)\\b.{0,60}\\b(?:transition|handover|quarter|deadline|freeze)\\b",
+        "objection": "I need a follow-up that fits our work instead of another standing meeting.",
+        "fact": "We’re switching service contracts at the end of September. Our team needs the first two weeks of October to finish the handover.",
+        "addressed": "A check-in after the handover is more realistic. We’d know then whether operations has the capacity."
+      },
+      {
+        "id": "approval_process",
+        "cue": "\\b(?:approval|approv\\w*|sign.off|sponsor|steering group|decision|business case|stakeholder)\\b",
+        "specificity": "\\b(?:who|when|which|step|approve|approval|process|group|decision)\\b",
+        "response": "\\b(?:map|confirm|outline|document|check)\\b.{0,70}\\b(?:approval|sign.off|decision path|steering group|sponsor)\\b",
+        "objection": "I can tell you what operations needs, but that isn’t the whole decision.",
+        "fact": "Operations would sponsor the proposal, and the monthly steering group would decide whether we can use shared IT resources.",
+        "addressed": "Mapping that approval path first would help me avoid raising this before the group can give it a fair hearing."
+      },
+      {
+        "id": "previous_disruption",
+        "cue": "\\b(?:last time|previous|disruption|rollout|implementation|roll.?back|trial|risk|support)\\b",
+        "specificity": "\\b(?:last|previous|disruption|risk|failed|support|workflow|rollout)\\b",
+        "response": "\\b(?:exploratory|discovery|walkthrough|test|discussion)\\b.{0,90}\\b(?:no rollout|no changes|without deploying|without replacing|isolated|low.commitment)\\b",
+        "objection": "My team will want to know how we keep this from becoming an implementation project.",
+        "fact": "Our previous rollout changed job routing without a fallback. We spent two weeks correcting assignments by hand.",
+        "addressed": "Keeping the first discussion free of rollout commitments would make it easier for me to involve the team."
+      }
+    ],
+    "outcomes": [
+      {"id":"timed_deferral","label":"Specific follow-up agreed","cue":"\\b(?:agree|schedule|pencil|set|could we|can we|let['’]s)\\b.{0,85}\\b(?:follow.up|check.in|revisit|october)\\b","requires":["competing_priorities"],"reply":"Let’s pencil in the third week of October, after the handover. Send me one question to check with operations before then, and we’ll decide whether it’s time to reopen this."},
+      {"id":"approval_path","label":"Internal approval process identified","cue":"\\b(?:confirm|document|agree|map|check)\\b.{0,65}\\b(?:approval process|approval path|decision path|steering group)\\b","requires":["approval_process"],"reply":"Agreed. I’ll confirm the steering group’s next available slot and what operations needs to prepare. We can use that to decide whether a proposal is worth drafting."},
+      {"id":"exploratory_discussion","label":"Exploratory discussion agreed","cue":"\\b(?:schedule|agree|set up|plan|try|propose|could we)\\b.{0,60}\\b(?:exploratory|discovery|walkthrough)\\b","requires":["previous_disruption","competing_priorities"],"reply":"A short exploratory discussion after the handover makes sense. Let’s stick to workflow and risk, and leave implementation decisions for another time."}
+    ],
+    "rubric": ["Find the actual capacity trigger and distinguish it from internal approval.", "Validate the buyer’s prior disruption and avoid attaching an implicit rollout to a discovery step.", "When appropriate, make the deferral, approval-map exercise or exploratory meeting specific and mutual."],
+    "playbook_ids": ["budget-timing", "internal-approval", "migration-risk"]
+  }
+]

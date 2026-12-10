@@ -6,7 +6,10 @@ from time import monotonic, time
 
 from fastapi import HTTPException
 
+from src import practice_store
+
 COOKIE = "sales_tutor_guest"
+RECOVERY_COOKIE = "sales_tutor_recovered"
 GUEST_LIFETIME = 8 * 60 * 60
 _limits: OrderedDict = OrderedDict()
 
@@ -15,8 +18,8 @@ def guest_secret() -> str:
     return os.getenv("TUTOR_SESSION_SECRET", "")
 
 
-def sign_guest(secret: str) -> str:
-    payload = f"{token_urlsafe(24)}.{int(time())}"
+def sign_guest(secret: str, subject: str | None = None) -> str:
+    payload = f"{subject or token_urlsafe(24)}.{int(time())}"
     signature = hmac.digest(secret.encode(), payload.encode(), "sha256").hex()
     return f"{payload}.{signature}"
 
@@ -37,10 +40,17 @@ def session_key(connection, session_id: str) -> str:
     secret = guest_secret()
     if not secret:
         return session_id
+    digest = read_guest(connection.cookies.get(RECOVERY_COOKIE, ""), recovery_secret(secret))
+    if digest and (owner := practice_store.recovery_owner(digest)) and owner.rsplit(":", 1)[-1] == session_id:
+        return owner
     guest = read_guest(connection.cookies.get(COOKIE, ""), secret)
     if not guest:
         raise HTTPException(401, "Refresh Sales Tutor to start a secure session.")
     return f"{guest}:{session_id}"
+
+
+def recovery_secret(secret):
+    return hmac.digest(secret.encode(), b"sales-tutor-practice-recovery", "sha256").hex()
 
 
 def limit_requests(connection, category: str, per_minute: int):

@@ -4,7 +4,8 @@ import json
 import logging
 import os
 from pathlib import Path
-from time import time
+import sqlite3
+from time import monotonic, time
 from typing import Annotated, Literal
 
 import av
@@ -12,16 +13,23 @@ import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
 import websockets
 
 from src import practice_store
-from src.access import COOKIE, GUEST_LIFETIME, guest_secret, limit_requests, read_guest, session_key, sign_guest
+from src.adaptive import scenarios as adaptive_scenarios, store as adaptive_store
+from src.adaptive.service import Command as AdaptiveCommand
+from src.access import (
+    COOKIE, GUEST_LIFETIME, RECOVERY_COOKIE, guest_secret, limit_requests, read_guest,
+    recovery_secret, session_key, sign_guest,
+)
 from src.config import BASE_DIR, STT_ENDPOINT_MS
 from src.rubric import configured_weights
 from src.telemetry import emit as telemetry
-from src.tutor import TurnAction, public_progress, scenarios
+from src.tutor import TurnAction, practice_plan, public_feedback, public_progress, scenarios
 from src.turns import turn_events
 from src.utils.state import QuizProgress, app_state
 from src.vectorstore.playbook import load_playbook
@@ -43,22 +51,33 @@ MAX_VOICE_CONNECTIONS = 24
 VOICE_CONNECT_SECONDS = 20
 VOICE_MAX_SECONDS = 45 * 60
 SIMLI_DEFAULT_FACE = "03ce3ee8-db97-4150-a333-8f643d48fee9"  # Daniel, Simli Trinity-2 preset
+MAX_REQUEST_BYTES = 96 * 1024
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     if os.getenv("TUTOR_ENV") == "production" and len(guest_secret()) < 32:
         raise RuntimeError("Set TUTOR_SESSION_SECRET to a random secret of at least 32 characters")
-    scenarios()
+    practice_plan(scenarios())
+    if adaptive_scenarios.enabled():
+        adaptive_scenarios.catalog()
+        if os.getenv("TUTOR_ADAPTIVE_BUYER", "groq") not in ("groq", "rules"):
+            raise RuntimeError("TUTOR_ADAPTIVE_BUYER must be groq or rules")
     configured_weights()
-    with practice_store.database():
-        pass
+    await asyncio.to_thread(practice_store.purge_expired)
     load_playbook()
 
     async def expire_idle_sessions():
+        next_purge = monotonic() + 3600
         while True:
             await asyncio.sleep(30)
             app_state.expire_sessions()
+            if monotonic() >= next_purge:
+                try:
+                    await asyncio.to_thread(practice_store.purge_expired)
+                except Exception:
+                    logger.exception("Practice retention cleanup failed")
+                next_purge = monotonic() + 3600
 
     cleanup = asyncio.create_task(expire_idle_sessions())
     try:
@@ -69,7 +88,79 @@ async def lifespan(_: FastAPI):
         await asyncio.gather(*(peer.close() for peer in app_state.peers()), return_exceptions=True)
 
 
+class BoundedBodyRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if "POST" not in self.methods:
+            return handler
+
+        async def dispatch(request: Request):
+            body = bytearray()
+            try:
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > MAX_REQUEST_BYTES:
+                        raise HTTPException(413, "Request body is too large.")
+                    body.extend(chunk)
+            except ClientDisconnect:
+                return JSONResponse({"detail": "Request disconnected."}, status_code=400)
+
+            sent = False
+
+            async def receive():
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    message = {"type": "http.request", "body": bytes(body), "more_body": False}
+                    body.clear()
+                    return message
+                return await request.receive()
+
+            return await handler(Request(request.scope, receive))
+
+        return dispatch
+
+
+class RedactSessionPaths(logging.Filter):
+    def filter(self, record):
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            path = args[2]
+            if args[1] == "GET" and path.startswith("/api/practice/"):
+                record.args = (*args[:2], "/api/practice/[session]", *args[3:])
+        if (isinstance(args, tuple) and len(args) >= 2 and "WebSocket %s" in str(record.msg)
+                and isinstance(args[1], str) and args[1].startswith("/ws/control?")):
+            record.args = (args[0], "/ws/control", *args[2:])
+        return True
+
+
+class RequireSecureTransport:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if os.getenv("TUTOR_ENV") == "production":
+            if scope["type"] == "http" and scope["scheme"] != "https" and scope["path"] not in ("/healthz", "/readyz"):
+                await JSONResponse({"detail": "Use the HTTPS origin for Sales Tutor."}, status_code=400)(scope, receive, send)
+                return
+            if scope["type"] == "websocket" and scope["scheme"] != "wss":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Sales Tutor", lifespan=lifespan)
+app.router.route_class = BoundedBodyRoute
+app.add_middleware(RequireSecureTransport)
+logging.getLogger("uvicorn.access").addFilter(RedactSessionPaths())
+logging.getLogger("uvicorn.error").addFilter(RedactSessionPaths())
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def database_error(_: Request, error: sqlite3.OperationalError):
+    if practice_store.is_busy(error):
+        return JSONResponse({"detail": "Practice storage is busy. Try again shortly."}, status_code=503)
+    logger.error("Practice storage operation failed: %s", type(error).__name__)
+    return JSONResponse({"detail": "Practice storage is unavailable."}, status_code=500)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 if (FRONTEND / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
@@ -88,6 +179,24 @@ class ChatRequest(BaseModel):
 
 class ClearRequest(BaseModel):
     session_id: SessionId = "default_session"
+
+
+class AdaptiveTurnRequest(BaseModel):
+    session_id: SessionId
+    turn_id: SessionId
+    message: str = Field(default="", max_length=1500)
+    speak: bool = True
+    speech_format: Literal["default", "video"] = "default"
+    adaptive: AdaptiveCommand
+
+
+class AdaptiveRestoreRequest(BaseModel):
+    session_id: SessionId
+    conversation_id: SessionId | None = None
+
+
+class RecoverPractice(BaseModel):
+    code: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$")]
 
 
 class Offer(BaseModel):
@@ -230,16 +339,9 @@ def validate_turn(request: Request, turn: ChatRequest) -> str:
     return session_key(request, turn.session_id)
 
 
-@app.post("/api/chat_stream")
-async def chat_endpoint_stream(request: Request, req: ChatRequest):
-    key = validate_turn(request, req)
-
+def stream_response(stream):
     async def sse():
-        async with aclosing(turn_events(
-            req.message.strip(), key, action=req.action, audio=req.speak,
-            turn_id=req.turn_id, video_audio=req.speech_format == "video", expected_practice=req.expected_practice,
-            ignore_saved_practice=req.ignore_saved_practice,
-        )) as events:
+        async with aclosing(stream) as events:
             async for event in events:
                 yield f"data: {json.dumps(event, separators=(',', ':'))}\n\n"
 
@@ -247,6 +349,47 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
         sse(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/chat_stream")
+async def chat_endpoint_stream(request: Request, req: ChatRequest):
+    key = validate_turn(request, req)
+    return stream_response(turn_events(
+        req.message.strip(), key, action=req.action, audio=req.speak,
+        turn_id=req.turn_id, video_audio=req.speech_format == "video", expected_practice=req.expected_practice,
+        ignore_saved_practice=req.ignore_saved_practice,
+    ))
+
+
+@app.get("/api/adaptive/scenarios")
+async def get_adaptive_scenarios():
+    enabled = adaptive_scenarios.enabled()
+    selected = [scenario.public() for scenario in adaptive_scenarios.catalog().values()] if enabled else []
+    return JSONResponse({"enabled": enabled, "scenarios": selected}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/adaptive/session")
+async def restore_adaptive(request: Request, req: AdaptiveRestoreRequest):
+    if not adaptive_scenarios.enabled():
+        raise HTTPException(404, "Adaptive Role-play is unavailable.")
+    limit_requests(request, "adaptive_restore", 60)
+    key = session_key(request, req.session_id)
+    public = await asyncio.to_thread(adaptive_store.load, key, req.conversation_id)
+    return JSONResponse({"conversation": public.public() if public else None}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/adaptive/turn")
+async def adaptive_turn(request: Request, req: AdaptiveTurnRequest):
+    if not adaptive_scenarios.enabled():
+        raise HTTPException(404, "Adaptive Role-play is unavailable.")
+    limit_requests(request, "chat", 36)
+    message = req.message.strip()
+    if (req.adaptive.operation == "reply") != bool(message):
+        raise HTTPException(422, "Enter a response only when replying to the buyer.")
+    return stream_response(turn_events(
+        message, session_key(request, req.session_id), audio=req.speak, turn_id=req.turn_id,
+        video_audio=req.speech_format == "video", adaptive=req.adaptive,
+    ))
 
 
 @app.post("/api/chat")
@@ -283,12 +426,53 @@ async def clear_session(request: Request, req: ClearRequest):
     return {"status": "cleared"}
 
 
+@app.post("/api/practice/recovery-code")
+async def recovery_code(request: Request, req: ClearRequest):
+    key = session_key(request, req.session_id)
+    limit_requests(request, "issue_recovery", 8)
+    if not guest_secret():
+        raise HTTPException(503, "Signed sessions must be configured to issue a recovery code.")
+    code = await asyncio.to_thread(practice_store.issue_recovery, key)
+    if not code:
+        raise HTTPException(404, "No saved practice session is available.")
+    response = JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+    set_recovery_cookie(response, request, guest_secret(), practice_store.pseudonym(code))
+    return response
+
+
+def set_recovery_cookie(response, request, secret, digest):
+    response.set_cookie(RECOVERY_COOKIE, sign_guest(recovery_secret(secret), digest),
+                        httponly=True, samesite="lax",
+                        secure=os.getenv("TUTOR_ENV") == "production" or request.url.scheme == "https",
+                        max_age=GUEST_LIFETIME)
+
+
+@app.post("/api/practice/recover")
+async def recover_practice(request: Request, req: RecoverPractice):
+    limit_requests(request, "recover", 8)
+    secret = guest_secret()
+    if not secret:
+        raise HTTPException(503, "Signed sessions must be configured to recover practice.")
+    digest = practice_store.pseudonym(req.code)
+    key = await asyncio.to_thread(practice_store.recovery_owner, digest)
+    if not key:
+        raise HTTPException(404, "That recovery code is unavailable or expired.")
+    response = JSONResponse({"session_id": key.rsplit(":", 1)[-1]}, headers={"Cache-Control": "no-store"})
+    set_recovery_cookie(response, request, secret, digest)
+    return response
+
+
 @app.get("/api/practice/{session_id}")
 async def restore_practice(request: Request, session_id: SessionId):
     key = session_key(request, session_id)
     limit_requests(request, "practice", 60)
     progress, attempts = practice_store.restore(key)
     quiz = public_progress(QuizProgress(**progress), scenarios()) if progress else None
+    for attempt in attempts:
+        if attempt.get("coaching_condition") == "ordinary":
+            attempt["scenario"].pop("document", None)
+            attempt.pop("anchors", None)
+            attempt["feedback"] = public_feedback(attempt["feedback"])
     return JSONResponse({"quiz": quiz, "attempts": attempts}, headers={"Cache-Control": "no-store"})
 
 

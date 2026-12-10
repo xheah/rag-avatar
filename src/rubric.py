@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 RUBRIC_VERSION = "1.0"
-GRADING_PROMPT_VERSION = "guided-3"
+GRADING_PROMPT_VERSION = "guided-4"
 ANCHORS = {
     "acknowledgement": (
         "Ignores or dismisses the concern.",
@@ -73,8 +73,6 @@ QUOTE_VARIANTS = {char: f"[{group}]" for group in ("'‘’", '"“”') for cha
 def transcript_quote(evidence, transcript, max_length):
     """Return the original transcript span for an otherwise verbatim quote."""
     quote = evidence.strip()
-    if quote and quote in transcript:
-        return quote
     if (quote[:1], quote[-1:]) in QUOTE_PAIRS:
         quote = quote[1:-1].strip()
     for candidate in dict.fromkeys((quote, quote.rstrip(".?!"))):
@@ -108,6 +106,13 @@ def configured_weights():
 def weighted_score(levels, weights):
     weighted = sum(levels[key] * weight for key, weight in weights.items())
     return int((Decimal(weighted * 25) / sum(weights.values())).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def assessment_score(assessment, weights):
+    if assessment.insufficient_evidence or not getattr(assessment, "assessment_verified", True):
+        return None
+    levels = {item.id: item.level for item in assessment.criteria}
+    return weighted_score(levels, weights) if levels.keys() == weights.keys() else None
 
 
 class CriterionFeedback(BaseModel):
@@ -149,7 +154,6 @@ class AssessmentFeedback(BaseModel):
 
 
 class Assessment(AssessmentFeedback):
-    primary_weakness: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
     criteria: list[Criterion] = Field(min_length=5, max_length=5)
 
     @model_validator(mode="after")

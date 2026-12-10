@@ -4,13 +4,15 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+from random import SystemRandom
 from statistics import correlation, mean
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.practice_store import database
+from src.practice_store import database, retention_window
 from src.rubric import ERROR_KINDS, ErrorKind, Level, validate_weights, weighted_score
 
 SPLITS = ("development", "held_out")
@@ -21,23 +23,26 @@ def read(path):
 
 
 def write(path, payload):
-    with Path(path).open("x", encoding="utf-8") as output:
+    with open(path, "x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:
         json.dump(payload, output, indent=2, ensure_ascii=False)
         output.write("\n")
 
 
-def export(consented_sessions, output):
+def export(consented_sessions, output, cohort=None):
     if not isinstance(consented_sessions, list) or not consented_sessions or not all(
         isinstance(value, str) and value for value in consented_sessions
     ):
         raise ValueError("Provide a non-empty JSON list of consented browser session IDs")
     selected = set(consented_sessions)
     matched = set()
+    learner_aliases, pair_aliases = {}, {}
     datasets = {split: {"dataset_id": uuid4().hex, "split": split, "items": []} for split in SPLITS}
     with database() as connection:
         rows = connection.execute(
             """SELECT s.id, s.learner_id, a.record FROM practice_attempts a
-               JOIN practice_sessions s ON s.id=a.session_id ORDER BY a.graded_at""",
+               JOIN practice_sessions s ON s.id=a.session_id
+               WHERE s.updated_at > datetime('now', ?) ORDER BY a.graded_at""",
+            (retention_window(),),
         )
         for session, learner, raw in rows:
             browser_id = session.rsplit(":", 1)[-1]
@@ -46,24 +51,30 @@ def export(consented_sessions, output):
             matched.add(browser_id)
             # Keep every response from a pseudonymous learner together across exports.
             bucket = int(sha256(f"human-evaluation-v1:{learner}".encode()).hexdigest()[:8], 16) % 5
-            split = "held_out" if bucket == 0 else "development"
+            split = cohort or ("held_out" if bucket == 0 else "development")
             attempt = json.loads(raw)
             feedback = attempt["feedback"]
-            if feedback["score"] is None:
-                continue
+            pair = (session, attempt["round_id"], attempt["scenario"]["id"])
             datasets[split]["items"].append({
                 "id": uuid4().hex, "transcript": attempt["transcript"],
                 "scenario_id": attempt["scenario"]["id"], "scenario_version": attempt["scenario"]["version"],
                 "scenario": attempt["scenario"]["document"], "rubric_version": feedback["rubric_version"],
                 "anchors": attempt["anchors"], "weights": feedback["weights"],
-                "ai": {"levels": {item["id"]: item["level"] for item in feedback["criteria"]},
-                       "critical_errors": sorted({item["kind"] for item in feedback["critical_errors"]}),
+                "analysis": {"participant": learner_aliases.setdefault(learner, uuid4().hex),
+                             "pair": pair_aliases.setdefault(pair, uuid4().hex),
+                             "attempt_number": attempt["attempt_number"],
+                             "condition": attempt.get("coaching_condition", "unknown")},
+                "ai": {"levels": {item["id"]: item["level"] for item in feedback["criteria"]}
+                       if feedback["score"] is not None else None,
+                       "critical_errors": sorted({item["kind"] for item in feedback["critical_errors"]})
+                       if feedback.get("assessment_verified", True) else None,
                        "model": attempt["grading_model"], "prompt_version": attempt["grading_prompt_version"]},
             })
     if not matched:
         raise ValueError("No practice attempts matched the consented sessions")
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(parents=True, mode=0o700, exist_ok=False)
     for split, dataset in datasets.items():
+        SystemRandom().shuffle(dataset["items"])
         write(output / f"{split}.json", dataset)
 
 
@@ -80,7 +91,8 @@ def template(dataset):
         ),
         "critical_error_types": list(ERROR_KINDS),
         "ratings": [
-            {**{key: value for key, value in item.items() if key != "ai"},
+            {**{key: item[key] for key in ("id", "transcript", "scenario_id", "scenario_version", "scenario",
+                                          "rubric_version", "anchors", "weights") if key in item},
              "levels": dict.fromkeys(item["anchors"]), "critical_errors": None}
             for item in dataset["items"]
         ],
@@ -186,6 +198,46 @@ def agreement(items, left, right):
     }
 
 
+def absolute_agreement_icc(scores):
+    """ICC(A,1) for a crossed set of items and raters, with one score per cell."""
+    n, k = len(scores), len(scores[0]) if scores else 0
+    if n < 2 or k < 2:
+        return None
+    rows = list(map(mean, scores))
+    columns = list(map(mean, zip(*scores, strict=True)))
+    grand = mean(rows)
+    ms_items = k * sum((value - grand) ** 2 for value in rows) / (n - 1)
+    ms_raters = n * sum((value - grand) ** 2 for value in columns) / (k - 1)
+    ms_residual = sum((value - rows[i] - columns[j] + grand) ** 2
+                      for i, row in enumerate(scores) for j, value in enumerate(row)) / ((n - 1) * (k - 1))
+    denominator = ms_items + (k - 1) * ms_residual + k * (ms_raters - ms_residual) / n
+    return (ms_items - ms_residual) / denominator if denominator > 0 else None
+
+
+def paired_changes(items, ratings):
+    pairs = {}
+    for item, rating in zip(items, ratings, strict=True):
+        analysis = item.get("analysis")
+        if analysis and analysis["attempt_number"] in (1, 2):
+            pair = pairs.setdefault(analysis["pair"], {})
+            pair[analysis["attempt_number"]] = (analysis, weighted_score(rating["levels"], item["weights"]))
+    participants = {condition: {} for condition in ("ordinary", "targeted", "unknown")}
+    for pair in pairs.values():
+        if set(pair) != {1, 2}:
+            continue
+        first, before = pair[1]
+        _, after = pair[2]
+        participants[first["condition"]].setdefault(first["participant"], []).append(after - before)
+    result = {condition: {"participants": len(group), "pairs": sum(map(len, group.values())),
+                          "mean_participant_change": mean(map(mean, group.values())) if group else None}
+              for condition, group in participants.items()}
+    ordinary, targeted = participants["ordinary"], participants["targeted"]
+    contrasts = [mean(targeted[key]) - mean(ordinary[key]) for key in sorted(targeted.keys() & ordinary.keys())]
+    result["targeted_minus_ordinary"] = {"participants": len(contrasts),
+                                          "mean_difference": mean(contrasts) if contrasts else None}
+    return result
+
+
 def evaluate(dataset, packages):
     from itertools import combinations
 
@@ -203,13 +255,20 @@ def evaluate(dataset, packages):
         raise ValueError("At least two independent graders are required")
     humans = {key: [by_id[item["id"]] for item in items] for key, by_id in indexed.items()}
     ai = [item["ai"] for item in items]
+    scored = [i for i, rating in enumerate(ai) if rating["levels"] is not None]
+    human_totals = [[weighted_score(ratings[i]["levels"], validate_weights(item["weights"])) for ratings in humans.values()]
+                    for i, item in enumerate(items)]
     return {
         "dataset_id": dataset["dataset_id"], "split": dataset["split"],
         "scenario_counts": dict(Counter(item["scenario_id"] for item in items)),
         "ai_versions": sorted({(item["ai"]["model"], item["ai"]["prompt_version"], item["rubric_version"]) for item in items}),
-        "ai_human": {grader: agreement(items, ai, ratings) for grader, ratings in humans.items()},
+        "ai_score_coverage": {"scored": len(scored), "exported": len(items)},
+        "ai_human": {grader: agreement([items[i] for i in scored], [ai[i] for i in scored], [ratings[i] for i in scored])
+                     if scored else None for grader, ratings in humans.items()},
         "human_human": [{"first": a, "reference": b, **agreement(items, humans[a], humans[b])}
                         for a, b in combinations(humans, 2)],
+        "human_absolute_agreement_icc_a1": absolute_agreement_icc(human_totals),
+        "paired_attempt_changes": {grader: paired_changes(items, ratings) for grader, ratings in humans.items()},
     }
 
 
@@ -219,6 +278,8 @@ def main():
     export_command = commands.add_parser("export")
     export_command.add_argument("consented_sessions", type=Path)
     export_command.add_argument("output_directory", type=Path)
+    export_command.add_argument("--cohort", choices=SPLITS,
+                                help="Export the entire consented cohort to its preassigned split")
     for name in ("template", "import", "evaluate"):
         command = commands.add_parser(name)
         command.add_argument("dataset", type=Path)
@@ -231,7 +292,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "export":
-            export(read(args.consented_sessions), args.output_directory)
+            export(read(args.consented_sessions), args.output_directory, args.cohort)
         elif args.command == "template":
             write(args.output, template(read(args.dataset)))
         elif args.command == "import":

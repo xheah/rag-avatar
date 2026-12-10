@@ -9,6 +9,7 @@ from uuid import uuid4
 from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 
 from src import practice_store
+from src.adaptive import service as adaptive_service, store as adaptive_store
 from src.telemetry import emit as telemetry
 from src.speech import SpeechBatch, speak
 from src.tutor import TurnAction, choose_action, practice_state_key, tutor_events
@@ -24,12 +25,16 @@ class TurnConflict(ValueError):
 
 
 def turn_error(error: Exception) -> str:
+    if practice_store.is_busy(error):
+        return "Practice storage is busy. Try the same action again shortly."
     if isinstance(error, RateLimitError):
         return "The tutor is busy. Try again in a moment."
     if isinstance(error, (APITimeoutError, TimeoutError)):
         return "The tutor took too long. Try sending your reply again."
     if isinstance(error, TurnConflict):
         return "That reply no longer matches this turn. Send it as a new reply."
+    if isinstance(error, adaptive_store.Conflict):
+        return "This role-play has moved on. Review the current turn before replying."
     if isinstance(error, (APIConnectionError, APIStatusError)):
         return "The tutor service is temporarily unavailable. Try again shortly."
     return "The tutor couldn’t reply. Please try again."
@@ -45,6 +50,7 @@ async def turn_events(
     video_audio: bool = False,
     expected_practice: str | None = None,
     ignore_saved_practice: bool = False,
+    adaptive: adaptive_service.Command | None = None,
 ):
     global active_turns
     trace = uuid4().hex
@@ -61,14 +67,18 @@ async def turn_events(
     wall_started = time()
     context = {}
     route = "RAG"
+    media_tags = {}
 
     async def produce():
         nonlocal route
         speech_input: asyncio.Queue = asyncio.Queue(maxsize=64)
-        speech = asyncio.create_task(
-            speak(speech_input, output.put, metrics, video_audio=video_audio)
-        ) if audio else None
+        speech = None
         batch = SpeechBatch()
+
+        def start_speech():
+            nonlocal speech
+            if audio and speech is None:
+                speech = asyncio.create_task(speak(speech_input, output.put, metrics, video_audio=video_audio))
 
         def offer_speech(text):
             if not speech or speech.done():
@@ -84,11 +94,35 @@ async def turn_events(
             if "t_first_token" not in metrics and value.strip():
                 metrics["t_first_token"] = perf_counter() - started
             await output.put({"type": "chunk", "format": "text", "content": value})
+            start_speech()
             if speech and not speech.done():
                 for complete in batch.add(value):
                     offer_speech(complete)
 
+        async def finish_speech():
+            if speech and not speech.done():
+                if batch.pending.strip():
+                    offer_speech(batch.pending)
+                offer_speech(None)
+                await asyncio.gather(speech, return_exceptions=True)
+
         try:
+            if adaptive is not None:
+                route = "ADAPTIVE"
+                media_tags.update(client_turn_id=turn_id, conversation_id=adaptive.conversation_id)
+                context.update(adaptive_conversation=adaptive.conversation_id, action=adaptive.operation)
+                if adaptive.operation == "assess":
+                    await output.put({"type": "evaluating"})
+                public, reply = await adaptive_service.run(session_id, adaptive, turn_id, query, metrics, canceled)
+                media_tags["revision"] = public["revision"]
+                context.update(adaptive_difficulty=public["difficulty"], scenario=public["scenario"]["id"],
+                               adaptive_termination=public["termination"])
+                await output.put({"type": "adaptive", "content": public})
+                if reply:
+                    await publish_text(reply)
+                metrics["t_llm_done"] = perf_counter() - started
+                await finish_speech()
+                return
             durable = practice_store.replay(session_id, turn_id)
             if durable and not durable[1]:
                 raise TurnConflict()
@@ -113,6 +147,8 @@ async def turn_events(
                     expected_practice != practice_state_key(previous_progress)
                 ):
                     raise TurnConflict()
+                if resolved_action != "answer":
+                    start_speech()
                 if previous_progress and resolved_action != "ask":
                     context.update(round=previous_progress.round_id, scenario=previous_progress.active_id,
                                    attempt=previous_progress.attempt_number, action=resolved_action)
@@ -138,6 +174,7 @@ async def turn_events(
                 if not app_state.commit_turn(
                     session_id, canceled, turn_id, action, query, next_progress, result,
                     expected_revision=revision, previous_progress=previous_progress, attempt=attempt,
+                    resolved_action=resolved_action,
                 ):
                     if not canceled.is_set():
                         raise TurnConflict()
@@ -154,11 +191,7 @@ async def turn_events(
                 if result[kind] is not None:
                     await output.put({"type": kind, "content": result[kind]})
 
-            if speech and not speech.done():
-                if batch.pending.strip():
-                    offer_speech(batch.pending)
-                offer_speech(None)
-                await asyncio.gather(speech, return_exceptions=True)
+            await finish_speech()
         finally:
             if speech:
                 if not speech.done():
@@ -182,6 +215,8 @@ async def turn_events(
             event = {"type": "error", "message": turn_error(error)}
             if isinstance(error, TurnConflict):
                 event["code"] = "practice_conflict"
+            if isinstance(error, adaptive_store.Conflict):
+                event["code"] = "adaptive_conflict"
             await output.put(event)
         finally:
             for task in (work, interrupt):
@@ -208,10 +243,10 @@ async def turn_events(
         while True:
             event = await output.get()
             if event["type"] == "done":
-                yield event
+                yield {**event, **media_tags}
                 break
             if not canceled.is_set():
-                yield {**event, "trace_id": trace}
+                yield {**event, **media_tags, "trace_id": trace}
     finally:
         if not orchestrator.done():
             canceled.set()

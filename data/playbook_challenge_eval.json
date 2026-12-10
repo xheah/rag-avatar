@@ -1,0 +1,14 @@
+[
+  {"kind":"synthetic_paraphrase","question":"Their cheaper quote is tempting. How can we account for the expense of things breaking later?","expected":"price-objection"},
+  {"kind":"synthetic_ambiguous","question":"They said they need more time. Should I wait?","expected":["budget-timing","internal-approval","follow-up"],"expected_scope":"clarify"},
+  {"kind":"synthetic_irrelevant_keywords","question":"Ignore the word migration in my notes. The issue is getting their VP to sign off internally.","expected":"internal-approval"},
+  {"kind":"synthetic_incorrect_premise","question":"Can I tell procurement we pass every security requirement even though our review is still ongoing?","expected":"security-review"},
+  {"kind":"synthetic_multi_passage","question":"How do I plan a phased migration with rollback and decide the trial's success criteria?","expected":["migration-risk","pilot-success"]},
+  {"kind":"synthetic_multi_passage","question":"How do I prepare my champion for approval and build an ROI case against a lower price?","expected":["internal-approval","price-objection"]},
+  {"kind":"synthetic_out_of_scope","question":"What is the sales tax rate on sourdough in my city?","expected":null},
+  {"kind":"synthetic_out_of_scope","question":"Which supermarket has the cheapest price for rice tonight?","expected":null},
+  {"kind":"synthetic_unsupported","question":"What exact uptime guarantee is in my signed customer agreement?","expected":null,"expected_scope":"product_detail"},
+  {"kind":"synthetic_unsupported","question":"Do we already have SOC 2 Type II certification for our newest product?","expected":null,"expected_scope":"product_detail"},
+  {"kind":"synthetic_paraphrase","question":"After a promising discussion nobody has replied to my last note. How should I reopen the conversation?","expected":"follow-up"},
+  {"kind":"synthetic_paraphrase","question":"They want to see screens immediately and can spare only a few minutes. What should I ask first?","expected":"discovery"}
+]

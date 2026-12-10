@@ -28,4 +28,4 @@ jobs:
       - run: npm run build --prefix frontend
       - run: python -m src.vectorstore.evaluate
       - run: python -m playwright install --with-deps chromium
-      - run: python -m pytest -q tests/backend tests/e2e/test_practice_session.py
+      - run: python -m pytest -q tests/backend tests/e2e/test_practice_session.py tests/e2e/test_adaptive_roleplay.py

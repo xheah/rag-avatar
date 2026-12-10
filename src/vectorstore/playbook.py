@@ -3,15 +3,15 @@
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-from hashlib import sha256
 import json
 from math import log
 import os
 from pathlib import Path
 import re
-from threading import Lock
+import unicodedata
 
-from src.config import BASE_DIR, get_db_client, get_embedding_model
+from src.config import BASE_DIR
+from src.vectorstore.semantic import semantic_ranking
 
 PLAYBOOK = Path(BASE_DIR) / "data" / "sales_playbook.json"
 STOP_WORDS = frozenset(
@@ -22,8 +22,75 @@ STOP_WORDS = frozenset(
     .split()
 )
 WORD = re.compile(r"[a-z0-9]+")
-INDEX_LOCK = Lock()
-SEARCH_MODES = ("keyword", "semantic", "hybrid")
+SEARCH_MODES = ("keyword", "topic-keyword", "legacy-keyword", "semantic", "hybrid")
+DEFAULT_SEARCH_MODE = "legacy-keyword"
+
+# Intent cues describe playbook topics. Multiword cues carry more weight than
+# shared vocabulary such as cost, workflow, approval, and timing.
+TOPIC_CUES = {
+    "price-objection": (
+        "price objection", "total cost", "return on investment", "roi", "cost of ownership",
+        "higher price", "cheaper quote", "cheaper option", "cost less", "costs less", "price difference",
+        "pay off", "price tag", "cost of doing nothing", "justify the investment",
+    ),
+    "budget-timing": (
+        "fiscal quarter", "budget cycle", "no budget", "budget excuse", "funding", "low urgency",
+        "funds", "budget freeze", "budget window", "next quarter", "next fiscal", "available budget",
+        "budget opens", "money is set aside", "wait until next",
+    ),
+    "competitor-comparison": (
+        "competitor", "two vendors", "other vendor", "other supplier", "alternative supplier",
+        "feature comparison", "side by side", "competing", "shortlisted", "vendor comparison",
+    ),
+    "internal-approval": (
+        "economic buyer", "approval process", "internal approval", "manager", "boss", "champion",
+        "business case", "sign off", "signoff", "steering committee", "decision maker", "sponsor",
+    ),
+    "migration-risk": (
+        "legacy", "migration", "migrate", "cutover", "roll back", "rollback", "phased rollout",
+        "move off", "switch systems", "switch platforms", "data transfer", "move their records",
+    ),
+    "discovery": (
+        "discovery", "pain point", "pain points", "qualify", "before a demo", "demo right away",
+        "see screens", "see the product", "jump into a demo", "show the interface", "surface the problem",
+        "uncover the problem", "learn about their workflow", "what to ask first",
+    ),
+    "pilot-success": (
+        "proof of concept", "pilot", "poc", "trial", "test run", "success criteria", "baseline",
+        "limited rollout", "evaluation period", "measure success", "test worked",
+    ),
+    "security-review": (
+        "security", "privacy", "compliance", "vendor questionnaire", "dpa", "security team",
+        "certification", "certifications", "soc 2", "gdpr", "risk review", "data handling",
+    ),
+    "follow-up": (
+        "follow up", "followup", "ghosting", "sales meeting", "gone quiet", "nobody has replied",
+        "stopped replying", "no reply", "unanswered email", "went cold", "last note",
+        "reopen the conversation", "meeting recap", "send a recap", "after a call",
+    ),
+    "negotiation": (
+        "payment terms", "concession", "counteroffer", "negotiate", "negotiation", "contract length",
+        "sign this week", "lower rate if", "in exchange", "discount i can", "commercial terms",
+    ),
+}
+BUYER_CONTEXT = re.compile(
+    r"\b(?:buyer|prospect|customer|supplier|vendor|procurement|purchasing|purchase|"
+    r"rival|sales rep|sales call|sales meeting|business case|commercial offer|"
+    r"price objection|can buy|they buy|their department|their current service|their system|"
+    r"our proposal|our product|our platform)\b"
+)
+
+
+def normalize_query(query):
+    query = unicodedata.normalize("NFKC", query).casefold().replace("’", "'")
+    query = re.sub(r"\b(?:ignore|disregard) (?:the (?:word|term) )?[^,.!?;]{1,75}[,.!?;]", " ", query)
+    return " ".join(WORD.findall(query))
+
+
+def topic_scores(query):
+    normalized = f" {normalize_query(query)} "
+    return {key: sum(3 if " " in cue else 2 for cue in cues if f" {cue} " in normalized)
+            for key, cues in TOPIC_CUES.items()}
 
 
 @dataclass(frozen=True)
@@ -58,7 +125,7 @@ def keyword_index():
     return documents, frequencies, lengths, average
 
 
-def keyword_ranking(query: str) -> list[str]:
+def legacy_keyword_ranking(query: str) -> list[str]:
     query_terms = set(terms(query))
     documents, frequencies, lengths, average = keyword_index()
     ranked = []
@@ -77,46 +144,26 @@ def keyword_ranking(query: str) -> list[str]:
     return [doc_id for score, doc_id in ranked if score >= ranked[0][0] * 0.48]
 
 
-@lru_cache(maxsize=1)
-def semantic_collection():
-    model = get_embedding_model()
-    passages = load_playbook()
-    model_path = Path(os.getenv("EMBEDDING_MODEL_PATH", Path(BASE_DIR) / "models" / "finetuned-minilm-sales-tutor"))
-    weights = model_path / "model.safetensors"
-    if not weights.is_file():
-        weights = model_path / "pytorch_model.bin"
-    digest = sha256(PLAYBOOK.read_bytes())
-    with weights.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    for name in ("config.json", "tokenizer.json"):
-        path = model_path / name
-        if path.exists():
-            digest.update(path.read_bytes())
-    name = f"playbook_{digest.hexdigest()[:16]}"
-    collection = get_db_client().get_or_create_collection(name, configuration={"hnsw": {"space": "cosine"}})
-    if collection.count() != len(passages):
-        vectors = model.encode([f"{p.title}. {p.keywords}. {p.text}" for p in passages], normalize_embeddings=True)
-        collection.upsert(ids=[p.id for p in passages], embeddings=vectors.tolist())
-    return model, collection
-
-
-def semantic_ranking(query: str, limit: int) -> list[str]:
-    with INDEX_LOCK:
-        model, collection = semantic_collection()
-        embedding = model.encode(query, normalize_embeddings=True).tolist()
-        result = collection.query(
-            query_embeddings=[embedding], n_results=min(limit, len(load_playbook())), include=["distances"],
-        )
-    return [doc_id for doc_id, distance in zip(result["ids"][0], result["distances"][0]) if distance <= 0.55]
+def keyword_ranking(query: str, *, require_topic=False) -> list[str]:
+    topics = topic_scores(query)
+    normalized = normalize_query(query)
+    lexical = legacy_keyword_ranking(normalized)
+    # Require a sales cue before using free-word overlap. Give corroborating
+    # overlap a small tie-break, so a shared word cannot outrank an intent cue.
+    if not any(topics.values()):
+        return lexical if not require_topic and BUYER_CONTEXT.search(normalized) else []
+    return sorted((key for key, strength in topics.items() if strength),
+                  key=lambda key: (-topics[key], lexical.index(key) if key in lexical else len(lexical), key))
 
 
 def search_playbook(query: str, limit: int = 3, mode: str | None = None) -> list[Passage]:
-    mode = mode or os.getenv("TUTOR_SEARCH_MODE", "keyword")
+    mode = mode or os.getenv("TUTOR_SEARCH_MODE", DEFAULT_SEARCH_MODE)
     if mode not in SEARCH_MODES:
         raise ValueError(f"Invalid TUTOR_SEARCH_MODE: {mode}")
-    keyword = keyword_ranking(query) if mode != "semantic" else []
-    semantic = semantic_ranking(query, limit * 2) if mode != "keyword" else []
+    keyword = legacy_keyword_ranking(query) if mode == "legacy-keyword" else keyword_ranking(
+        query, require_topic=mode == "topic-keyword",
+    )
+    semantic = semantic_ranking(query, limit * 2) if mode in ("semantic", "hybrid") else []
     if mode == "hybrid":
         scores: Counter[str] = Counter()
         for ranking in (keyword, semantic):
@@ -124,6 +171,6 @@ def search_playbook(query: str, limit: int = 3, mode: str | None = None) -> list
                 scores[doc_id] += 1 / (20 + index)
         ranking = [doc_id for doc_id, _ in scores.most_common(limit)]
     else:
-        ranking = (keyword or semantic)[:limit]
+        ranking = (semantic if mode == "semantic" else keyword)[:limit]
     indexed = {passage.id: passage for passage in load_playbook()}
     return [indexed[doc_id] for doc_id in ranking if doc_id in indexed]

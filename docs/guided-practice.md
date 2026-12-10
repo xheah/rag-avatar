@@ -2,22 +2,24 @@
 
 ## Practice data and migration
 
-The app creates schema version 1 at startup. The default database is `data/practice.sqlite3`. Set `TUTOR_PRACTICE_DB` to a file on a persistent writable volume, including when running containers. The older in-memory practice state has no historical records to migrate. To move an existing database, stop the backend, back up or copy the file, point `TUTOR_PRACTICE_DB` at the copy, and restart. SQLite’s `PRAGMA user_version` identifies the schema.
+The app creates or upgrades to schema version 3 at startup. The default database is `data/practice.sqlite3`. Set `TUTOR_PRACTICE_DB` to a file on a persistent writable volume, including when running containers. To move an existing database, stop the backend, back up or copy the file, point `TUTOR_PRACTICE_DB` at the copy, and restart. SQLite’s `PRAGMA user_version` identifies the schema.
 
 | Table | Contents |
 | --- | --- |
 | `practice_sessions` | Session key, pseudonymous learner ID, revision, current round state, scenario snapshot, weights, and timestamps |
 | `practice_attempts` | Session, round, scenario and version, attempt number, previous attempt ID, grading timestamp, and JSON containing transcript, competency levels, quotes and reasons, deterministic score, coaching, focus skill, assessment provenance, rubric and comparison |
 | `practice_replays` | Idempotency records for practice transitions, tied to the resulting session revision |
+| `practice_recovery` | One active recovery-code digest per saved session |
+| `adaptive_sessions`, `adaptive_turns`, `adaptive_events` | Versioned role-play definitions and state, committed turn receipts and ordered transcript events. See the [adaptive storage design](../ADAPTIVE_ROLEPLAY_REPORT.md#storage-migration-and-ownership). |
 
-An assessment and its practice state commit together. Invalid or canceled grades leave the objection open. A grade committed before the browser disconnects remains available on restoration. The browser stores its random session ID locally and opens a ready screen on reload. Practice history shows up to 100 saved attempts, prioritising the most recent round. Full attempt records remain in SQLite until deletion. Ask Nathan chat and other transient dialogue live in memory. When signed guests are enabled, restoration uses the same guest cookie and browser ID. The current guest cookie is valid for eight hours. Browser storage loss, guest expiry, or changing the signing secret can prevent self-service recovery of older records.
+An assessment and its practice state commit together. Canceled requests and responses without usable coaching leave the objection open. Incomplete model assessments with usable feedback can be saved without a numeric score. A grade committed before the browser disconnects remains available on restoration. The browser stores its random session ID locally and opens a ready screen on reload, where learners can resume the latest round. Practice history shows up to 100 saved attempts, prioritising the most recent round. Ask Nathan chat and other transient dialogue live in memory. Signed guest access lasts eight hours. Open **Call settings → Practice data** while signed in as the current guest to generate a code. Enter the code there to recover the session after changing browsers or losing the cookie. The code remains valid until rotation, deletion or expiry. Store it privately.
 
-Choose **Call settings → Clear chat → Delete history** to delete the current browser session and its attempts and replays. For a session that has lost its guest cookie, an operator with the database and the learner’s browser ID can locate the exact row by its client ID suffix and delete it with foreign keys enabled. Apply the same retention decision to backups, operational logs and evaluation exports separately.
+Choose **Call settings → Clear chat → Delete history** to delete the current session and its attempts, replays, role-plays and recovery code. An operator can run `.venv/bin/python -m src.ingestion.manage_practice delete` against the configured database and enter the browser ID from the consented pilot register. Set `TUTOR_RETENTION_DAYS` to control idle retention, which defaults to 30 days since the last saved change. A background job purges old rows. The operator can also run the CLI's `purge` command. Apply the retention decision to backups, operational logs and evaluation exports separately.
 
 ## Collect human ratings
 
 1. Collect consented sales practice responses. Ask participants to avoid real account details, names or contact information. A participating browser can read its collection ID using `localStorage.getItem('sales-tutor-practice-session')` after starting Practice. Keep a private JSON array of the consented IDs.
-2. Export a new batch from the application’s configured database. The export removes session, learner and original attempt IDs and assigns fresh sample IDs. Each learner pseudonym always goes to the same split. Keep the held-out split sealed while tuning the grader on development data. Pseudonyms are scoped to browser or guest identity, so have participants use one identity throughout collection.
+2. Export a new batch from the application’s configured database. The export removes session, learner and original attempt IDs and assigns fresh sample IDs. For the 12-person feasibility pilot, pass `--cohort development` and reserve a separate cohort for `--cohort held_out`. The default hash split is available for larger collections. Have participants use one browser identity throughout collection.
 3. Review both manifests for identifying free text and redact or exclude samples before creating annotation files. The manifests contain AI scores and belong with the evaluation operator. Preserve scoring-relevant wording when redacting. Exclude a sample if redaction would change how a human would grade it.
 4. Send each coach a separate copy of the blinded template. Ask them to fill in their own distinct pseudonymous `grader_id`, all competency levels for every sample, and any observable critical-error categories. Keep ratings independent until they are submitted. Import each file against the exact manifest the template came from.
 5. Evaluate each split separately. When making a final calibration decision, report held-out sample counts by scenario and model version alongside the metrics.
@@ -36,6 +38,8 @@ $PY -m src.ingestion.human_evaluation evaluate "$BATCH/development.json" \
 ```
 
 Reports include pairwise AI–human and human–human agreement, mean absolute error and signed error on the weighted total, Spearman correlation with tied ranks, quadratic weighted Cohen’s kappa by competency, score distributions, common level disagreements, and per-category critical-error precision, recall and F1 where both graders rated critical errors. Signed errors are first minus reference. Undefined metrics are JSON `null`. Collect more responses if a split is empty or has little score variation. The synthetic regression dataset uses a separate runner and has no human ratings.
+
+Reports also include human absolute-agreement ICC(A,1), AI score coverage, and the mean participant-level change between attempts 1 and 2 by feedback condition. Grader templates omit condition, attempt order and pairing metadata. See the [pilot protocol](../AUDIT_REPORT.md#human-pilot-protocol) for profile configuration and counterbalancing.
 
 ## Measure voice and cost
 

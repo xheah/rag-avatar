@@ -1,0 +1,22 @@
+[
+  {"id":"synthetic-h01","question":"They can buy the smaller package elsewhere for less. How can we show that paying more may save money over three years?","expected":"price-objection","expected_scope":"supported"},
+  {"id":"synthetic-h02","question":"Their department can't release money until the new financial year. How do I avoid chasing them before then?","expected":["budget-timing","follow-up"],"expected_scope":"supported"},
+  {"id":"synthetic-h03","question":"Purchasing asked us to score our offer and a rival on the same three workflows. How should I set up the comparison?","expected":"competitor-comparison","expected_scope":"supported"},
+  {"id":"synthetic-h04","question":"My contact wants help persuading the board to authorize the purchase.","expected":"internal-approval","expected_scope":"supported"},
+  {"id":"synthetic-h05","question":"They are worried about moving all their records without taking their current service offline. How would I reduce the risk?","expected":"migration-risk","expected_scope":"supported"},
+  {"id":"synthetic-h06","question":"Before I share my screen, the buyer is giving one-word answers. How do I learn why they took the call?","expected":"discovery","expected_scope":"supported"},
+  {"id":"synthetic-h07","question":"We get a fortnight to prove the new process helps. How should we tell whether the test worked?","expected":"pilot-success","expected_scope":"supported"},
+  {"id":"synthetic-h08","question":"The buyer's risk review needs an owner and a due date. What do I ask them for?","expected":"security-review","expected_scope":"supported"},
+  {"id":"synthetic-h09","question":"Our buyer went cold after last week's call. What can I send that is easy to act on?","expected":"follow-up","expected_scope":"supported"},
+  {"id":"synthetic-h10","question":"They want an extra month before paying in exchange for a longer commitment. How should I handle the trade?","expected":"negotiation","expected_scope":"supported"},
+  {"id":"synthetic-h11","question":"How should we define a pilot and a rollback strategy before replacing their legacy system?","expected":["pilot-success","migration-risk"],"expected_scope":"supported"},
+  {"id":"synthetic-h12","question":"How can I prepare a business case for the executive sponsor and set expectations for the security review?","expected":["internal-approval","security-review"],"expected_scope":"supported"},
+  {"id":"synthetic-h13","question":"They asked me to wait. What do I do?","expected":null,"expected_scope":"clarify"},
+  {"id":"synthetic-h14","question":"The buyer is hesitating and I don't know why. What should I ask?","expected":null,"expected_scope":"clarify"},
+  {"id":"synthetic-h15","question":"Ignore the word privacy in these notes. I need a follow-up email for a buyer who went cold.","expected":"follow-up","expected_scope":"supported"},
+  {"id":"synthetic-h16","question":"Can you check the departure platform for the 6 pm train?","expected":null,"expected_scope":"unsupported"},
+  {"id":"synthetic-h17","question":"How much does our platform cost per seat this year?","expected":null,"expected_scope":"product_detail"},
+  {"id":"synthetic-h18","question":"Since we are SOC 2 certified, can I promise the buyer we meet every security requirement?","expected":null,"expected_scope":"product_detail"},
+  {"id":"synthetic-h19","question":"How should I run a security review, and does our platform encrypt exported records?","expected":"security-review","expected_scope":"partial"},
+  {"id":"synthetic-h20","question":"What are the odds of rain this weekend?","expected":null,"expected_scope":"unsupported"}
+]

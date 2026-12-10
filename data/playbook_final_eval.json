@@ -1,0 +1,18 @@
+[
+  {"id":"synthetic-v01","question":"Our prospect's other option has a lower upfront bill. How would you frame the lifetime economics?","expected":"price-objection","expected_scope":"supported"},
+  {"id":"synthetic-v02","question":"A buyer said the operating allocation won't renew until July. What do I need to establish before setting a date?","expected":"budget-timing","expected_scope":"supported"},
+  {"id":"synthetic-v03","question":"A rival makes a better claim on paper. How can I help the buyer compare the two options fairly?","expected":"competitor-comparison","expected_scope":"supported"},
+  {"id":"synthetic-v04","question":"The CFO is above my contact in the approval chain. How can I equip my contact for that conversation?","expected":"internal-approval","expected_scope":"supported"},
+  {"id":"synthetic-v05","question":"Their old platform is still running a billing service. How can we move incrementally and have a way back?","expected":"migration-risk","expected_scope":"supported"},
+  {"id":"synthetic-v06","question":"The demo starts in five minutes. What information should I gather before showing anything?","expected":"discovery","expected_scope":"supported"},
+  {"id":"synthetic-v07","question":"They offered ten business days to test this in production-like conditions. How do we agree what counts as a pass?","expected":"pilot-success","expected_scope":"supported"},
+  {"id":"synthetic-v08","question":"A procurement analyst handed us a list of data-handling requirements. How can I respond without committing to items still under review?","expected":"security-review","expected_scope":"supported"},
+  {"id":"synthetic-v09","question":"The prospect stopped replying after I sent the slides. What makes a useful nudge?","expected":"follow-up","expected_scope":"supported"},
+  {"id":"synthetic-v10","question":"The customer wants ten percent off but could commit to a longer term. How do I structure that conversation?","expected":"negotiation","expected_scope":"supported"},
+  {"id":"synthetic-v11","question":"How can I plan a proof of concept around a risky cutover and still prepare enough evidence for the approval process?","expected":["pilot-success","migration-risk","internal-approval"],"expected_scope":"supported"},
+  {"id":"synthetic-v12","question":"Disregard the term security in the transcript. What matters is that the other supplier is asking for a comparison matrix.","expected":"competitor-comparison","expected_scope":"supported"},
+  {"id":"synthetic-v13","question":"The prospect told us they're not ready and didn't say what would change their mind.","expected":null,"expected_scope":"clarify"},
+  {"id":"synthetic-v14","question":"Does your platform support my payroll integration, or does that need development?","expected":null,"expected_scope":"product_detail"},
+  {"id":"synthetic-v15","question":"How do I plan a pilot, and do we support single sign-on for the evaluation tenant?","expected":"pilot-success","expected_scope":"partial"},
+  {"id":"synthetic-v16","question":"What's a quick recipe for brown rice with mushrooms?","expected":null,"expected_scope":"unsupported"}
+]

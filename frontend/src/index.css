@@ -593,6 +593,43 @@
   border-block-end: 1px solid var(--rule);
 }
 .drawer-content > * + * { margin-block-start: var(--space-4); }
+
+.adaptive-setup { display: grid; gap: .65rem; justify-items: start; }
+.adaptive-setup select {
+  width: 100%;
+  padding: .55rem;
+  border: 1px solid var(--border, currentColor);
+  border-radius: .4rem;
+  background: var(--surface, Canvas);
+  color: var(--text, CanvasText);
+}
+.adaptive-context { max-width: min(56%, 26rem); }
+.adaptive-context .practice-progress__count { white-space: normal; }
+
+@media (max-width: 540px) {
+  .training-workspace .session-header:has(.mode-switch[data-adaptive="true"]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .training-workspace .session-header:has(.mode-switch[data-adaptive="true"]) .session-brand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .mode-switch[data-adaptive="true"] { justify-self: start; }
+}
+
+.recovery-form { display: grid; gap: .75rem; justify-items: start; }
+.recovery-code {
+  width: 100%;
+  padding: .65rem;
+  border: 1px solid currentColor;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  font-family: monospace;
+}
 .drawer-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .destructive-button { color: var(--error); border-color: currentColor; }
 .drawer-back { padding-inline: var(--space-1); }

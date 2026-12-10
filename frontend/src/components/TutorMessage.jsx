@@ -38,10 +38,11 @@ export function TutorMessage({ message }) {
   if (!message.content) return null;
   const isUser = message.role === 'user';
   return (
-    <article aria-label={isUser ? 'You' : 'Tutor'}
+    <article id={message.anchor} tabIndex={message.anchor ? -1 : undefined}
+      aria-label={message.speakerLabel || (isUser ? 'You' : 'Tutor')}
       className={isUser ? 'message-row message-row--user' : 'message-row'}>
       <div className="message-body">
-        <strong className="transcript-speaker">{isUser ? 'You' : 'Nathan'}</strong>
+        <strong className="transcript-speaker">{message.speakerLabel || (isUser ? 'You' : 'Nathan')}</strong>
         {isUser
           ? <p className="message-copy message-copy--plain">{message.content}</p>
           : <>

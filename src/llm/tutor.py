@@ -6,6 +6,7 @@ from functools import partial
 import json
 from time import perf_counter
 
+from pydantic import Field
 from pydantic_core import from_json
 
 from src.config import GROQ_GRADER_MODEL, GROQ_MODEL, get_async_llm_client
@@ -37,8 +38,8 @@ all levels zero and strength empty.
 Produce one short, specific strength where observed, the most important weakness, one focus
 competency ID, and one actionable retry instruction. Write these as short conversational
 sentences addressed to the rep, totalling at most 55 words across the three coaching fields.
-When all criteria are mastered, name the technique to keep and
-offer one way to consolidate it. Do not write a perfect script. Set source_id to the ID of one
+When the response has no material weakness, leave primary_weakness empty, name the technique to keep
+and suggest an advanced extension or how to consolidate it. Do not write a perfect script. Set source_id to the ID of one
 supplied passage only if its guidance supports the retry instruction, otherwise null.
 Return only one JSON object conforming to the supplied schema. Do not return a total score.
 """
@@ -72,9 +73,10 @@ def verified_quote(value, answer, limit):
 
 class PracticeFeedback(AssessmentFeedback):
     coaching_text: str = ""
+    assessment_verified: bool = Field(default=False, exclude=True)
 
 
-def usable_feedback(raw, scenario_id, answer, passages):
+def usable_feedback(raw, scenario_id, answer, passages, metrics=None):
     text = raw.strip()
     if text.startswith("```"):
         text = text.partition("\n")[2].removesuffix("```").strip()
@@ -86,24 +88,31 @@ def usable_feedback(raw, scenario_id, answer, passages):
         payload = {}
         prose = feedback_text(text, 1200) if not text.startswith(("{", "[")) else ""
 
+    def checked_quote(value, limit):
+        quote = verified_quote(value, answer, limit)
+        if metrics is not None and not quote and isinstance(value, str) and value.strip():
+            metrics["assessment_unverified_quote"] = True
+        return quote
+
     criteria = {}
     for entry in as_list(payload.get("criteria")):
         item = as_object(entry)
         key, level = item.get("id"), item.get("level")
+        quote = checked_quote(item.get("evidence"), CRITERION_QUOTE_LIMIT)
         if isinstance(level, str) and level.strip() in {"0", "1", "2", "3", "4"}:
             level = int(level)
         if not isinstance(key, str) or key not in ANCHORS or type(level) not in (int, float) or level not in range(5):
             continue
         criteria.setdefault(key, {
             "id": key, "level": int(level), "max_level": 4,
-            "evidence": verified_quote(item.get("evidence"), answer, CRITERION_QUOTE_LIMIT),
+            "evidence": quote,
             "reason": feedback_text(item.get("reason")) or "The grader supplied a level for this competency.",
         })
 
     errors = []
     for entry in as_list(payload.get("critical_errors"))[:8]:
         item = as_object(entry)
-        quote = verified_quote(item.get("evidence"), answer, SHORT_TEXT_LIMIT)
+        quote = checked_quote(item.get("evidence"), SHORT_TEXT_LIMIT)
         reason = feedback_text(item.get("reason"))
         if item.get("kind") in ERROR_KINDS and quote and reason:
             errors.append({"kind": item["kind"], "evidence": quote, "reason": reason})
@@ -112,12 +121,17 @@ def usable_feedback(raw, scenario_id, answer, passages):
     if not isinstance(focus, str) or focus not in ANCHORS:
         focus = min(criteria, key=lambda key: criteria[key]["level"], default="objection_diagnosis")
     source = payload.get("source_id")
+    coaching_fields = [feedback_text(payload.get(key), limit) for key, limit in (
+        ("strength", 140), ("primary_weakness", 180), ("retry_instruction", 180),
+    )]
+    if not any(coaching_fields) and not prose:
+        raise ValueError("The grader returned no usable coaching")
     return PracticeFeedback(
         scenario_id=scenario_id, rubric_version=RUBRIC_VERSION, criteria=list(criteria.values()),
-        critical_errors=errors, strength=feedback_text(payload.get("strength"), 140),
+        critical_errors=errors, strength=coaching_fields[0],
         coaching_text=prose,
-        primary_weakness=feedback_text(payload.get("primary_weakness"), 180),
-        focus_skill=focus, retry_instruction=feedback_text(payload.get("retry_instruction"), 180)
+        primary_weakness=coaching_fields[1],
+        focus_skill=focus, retry_instruction=coaching_fields[2]
         or "Try asking one question about the prospect’s main concern before offering a next step.",
         insufficient_evidence=payload.get("insufficient_evidence") is True and not any(c["level"] for c in criteria.values()),
         source_id=next((p.id for p in passages if p.id == source), None),
@@ -146,8 +160,17 @@ async def assess_answer(scenario_id, document, answer, metrics, *, passages=()):
     metrics["llm_model"] = getattr(response, "model", None) or GROQ_GRADER_MODEL
     if response.usage:
         record_usage(response.usage, metrics)
-    raw = response.choices[0].message.content if response.choices else None
-    assessment = usable_feedback(raw or "", scenario_id, answer, passages)
+    choice = response.choices[0] if response.choices else None
+    raw = (choice.message.content or "") if choice else ""
+    try:
+        if choice is None or choice.finish_reason != "stop":
+            raise ValueError("The grader did not finish")
+        assessment = Assessment.model_validate_json(raw).verify(scenario_id, answer, passages)
+    except ValueError:
+        metrics["assessment_invalid"] = True
+        assessment = usable_feedback(raw, scenario_id, answer, passages, metrics)
+    else:
+        assessment = PracticeFeedback(**assessment.model_dump(), assessment_verified=True)
     metrics["llm_usable_ms"] = round((perf_counter() - started) * 1000, 1)
     return assessment
 

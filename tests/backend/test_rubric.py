@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.llm.tutor import assess_answer, usable_feedback
-from src.rubric import ANCHORS, DEFAULT_WEIGHTS, compare_attempts, weighted_score
+from src.rubric import ANCHORS, DEFAULT_WEIGHTS, assessment_score, compare_attempts, weighted_score
 from tests.practice_helpers import assessment
 
 
@@ -31,13 +31,43 @@ async def test_imperfect_provider_assessment_keeps_coaching(monkeypatch, damage)
     if damage == "wrong_scenario":
         payload["scenario_id"] = "scenario_2"
     create = mock_grade(monkeypatch, payload, "length" if damage == "length" else "stop")
-    result = await assess_answer("scenario_1", "Rubric", answer, {})
+    metrics = {}
+    result = await assess_answer("scenario_1", "Rubric", answer, metrics)
     assert result.retry_instruction == payload["retry_instruction"]
     assert len(result.criteria) == (4 if damage == "missing" else 5)
     assert result.scenario_id == "scenario_1"
+    assert assessment_score(result, DEFAULT_WEIGHTS) is None
+    assert metrics["assessment_invalid"] is True
     if damage == "foreign_quote":
         assert result.criteria[0].evidence == ""
+        assert metrics["assessment_unverified_quote"] is True
     create.assert_awaited_once()
+
+
+async def test_mastery_does_not_require_a_weakness(monkeypatch):
+    answer = "Which workflow could we test against your hard requirements?"
+    payload = assessment(answer, 4).model_dump()
+    payload["primary_weakness"] = ""
+    mock_grade(monkeypatch, payload)
+    result = await assess_answer("scenario_1", "Rubric", answer, {})
+    assert not result.primary_weakness
+    assert assessment_score(result, DEFAULT_WEIGHTS) == 100
+
+
+async def test_empty_model_output_does_not_create_coaching(monkeypatch):
+    mock_grade(monkeypatch, {})
+    with pytest.raises(ValueError, match="no usable coaching"):
+        await assess_answer("scenario_1", "Rubric", "A reply", {})
+
+
+async def test_material_critical_error_cannot_have_high_accuracy_credit(monkeypatch):
+    answer = "I guarantee 100% uptime."
+    payload = assessment(answer, 4).model_dump()
+    payload["critical_errors"] = [{"kind": "fabricated_guarantee", "evidence": answer, "reason": "No approved SLA."}]
+    mock_grade(monkeypatch, payload)
+    result = await assess_answer("scenario_1", "Rubric", answer, {})
+    assert result.critical_errors[0].evidence == answer
+    assert assessment_score(result, DEFAULT_WEIGHTS) is None
 
 
 def mock_grade(monkeypatch, payload, finish_reason="stop"):

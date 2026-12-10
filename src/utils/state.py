@@ -20,6 +20,10 @@ class QuizProgress:
     phase: str = "question"
     attempt_number: int = 1
     last_attempt: dict | None = None
+    completed_ids: tuple[str, ...] = ()
+    skipped_ids: tuple[str, ...] = ()
+    scenario_ids: tuple[str, ...] = ()
+    ordinary_feedback_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -91,7 +95,7 @@ class StateManager:
         return entry.cancel
 
     def commit_turn(
-        self, session_id, cancel, turn_id, action, query, progress, result, *,
+        self, session_id, cancel, turn_id, action, query, progress, result, *, resolved_action,
         expected_revision, previous_progress, attempt,
     ) -> bool:
         entry = self._sessions.get(session_id)
@@ -101,12 +105,14 @@ class StateManager:
             session_id, expected_revision, asdict(progress), attempt, turn_id, (action, query, result),
         ):
             return False
-        if query and action in ("auto", "ask", "answer"):
+        if query and resolved_action == "ask":
             entry.history.extend((
                 {"role": "user", "content": query[:1500]},
                 {"role": "assistant", "content": result["text"][:1500]},
             ))
-        if turn_id:
+        # Practice transitions are replayed from SQLite so retention and
+        # operator-side deletion also revoke their replay payloads.
+        if turn_id and resolved_action == "ask":
             entry.replays[turn_id] = (action, query, result)
             if len(entry.replays) > MAX_REPLAYS:
                 entry.replays.popitem(last=False)
