@@ -9,7 +9,7 @@ from time import perf_counter
 
 from src.config import BASE_DIR
 from src.vectorstore.playbook import DEFAULT_SEARCH_MODE, SEARCH_MODES, search_playbook
-from src.vectorstore.relevance import question_scope
+from src.vectorstore.relevance import has_sales_context, question_scope
 
 
 def evaluate(rows: list[dict], mode: str, k=3) -> dict:
@@ -51,7 +51,7 @@ def evaluate_scope(rows, mode):
             continue
         scope, lookup = question_scope(row["question"])
         if scope in ("search", "partial"):
-            found = search_playbook(lookup, mode=mode)
+            found = has_sales_context(lookup) and search_playbook(lookup, mode=mode)
             scope = ("supported" if scope == "search" else "partial") if found else "unsupported"
         outcomes.append({"case": row.get("id", row["question"]), "expected": row["expected_scope"], "actual": scope})
     return {"cases": len(outcomes), "correct": sum(row["expected"] == row["actual"] for row in outcomes),

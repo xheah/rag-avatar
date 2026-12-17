@@ -15,7 +15,6 @@
   "dependencies": {
     "@ricky0123/vad-web": "^0.0.30",
     "@rive-app/canvas-lite": "^2.55.1",
-    "@tailwindcss/typography": "^0.5.19",
     "@tailwindcss/vite": "^4.2.2",
     "cmu-pronouncing-dictionary": "^2.0.0",
     "lucide-react": "^1.7.0",
@@ -32,7 +31,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
-    "@vitest/coverage-v8": "^4.1.4",
+    "@vitest/coverage-v8": "4.1.12",
     "autoprefixer": "^10.4.27",
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.0.1",
@@ -41,7 +40,7 @@
     "jsdom": "^29.0.2",
     "postcss": "^8.5.8",
     "tailwindcss": "^4.2.2",
-    "vite": "^8.0.1",
-    "vitest": "^4.1.4"
+    "vite": "8.4.2",
+    "vitest": "4.1.12"
   }
 }

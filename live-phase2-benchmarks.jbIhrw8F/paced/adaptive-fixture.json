@@ -1,0 +1,215 @@
+{
+  "dataset_kind": "synthetic_live_model",
+  "cases": 16,
+  "passed": 9,
+  "buyer_steps": 42,
+  "provider_reported_tokens": {
+    "prompt_tokens": 15783,
+    "completion_tokens": 4947
+  },
+  "buyer_step_median_ms": 707.427,
+  "buyer_step_p95_ms": 824.356,
+  "case_results": [
+    {
+      "id": "synthetic-price-evidence",
+      "moves": [
+        "disclose_expected_return",
+        "disclose_investment_justification",
+        "evidence_agreed"
+      ],
+      "final_resistance": 25,
+      "termination": "natural",
+      "outcome": "evidence_agreed",
+      "issues": []
+    },
+    {
+      "id": "synthetic-price-alternative-case",
+      "moves": [
+        "disclose_investment_justification",
+        "address_investment_justification",
+        "disclose_expected_return",
+        "business_case"
+      ],
+      "final_resistance": 9,
+      "termination": "natural",
+      "outcome": "business_case",
+      "issues": []
+    },
+    {
+      "id": "synthetic-competitor-contained-pilot",
+      "moves": [
+        "disclose_implementation_disruption",
+        "address_implementation_disruption",
+        "limited_pilot"
+      ],
+      "final_resistance": 20,
+      "termination": "natural",
+      "outcome": "limited_pilot",
+      "issues": []
+    },
+    {
+      "id": "synthetic-price-finance-call",
+      "moves": [
+        "disclose_expected_return",
+        "address_expected_return",
+        "disclose_decision_evidence",
+        "finance_follow_up"
+      ],
+      "final_resistance": 24,
+      "termination": "natural",
+      "outcome": "finance_follow_up",
+      "issues": []
+    },
+    {
+      "id": "synthetic-incumbent-technical-review",
+      "moves": [
+        "disclose_switching_cost",
+        "address_switching_cost",
+        "disclose_implementation_disruption",
+        "technical_comparison"
+      ],
+      "final_resistance": 9,
+      "termination": "natural",
+      "outcome": "technical_comparison",
+      "issues": []
+    },
+    {
+      "id": "synthetic-incumbent-reconsideration",
+      "moves": [
+        "disclose_switching_cost",
+        "address_switching_cost",
+        "disclose_additional_value",
+        "address_additional_value"
+      ],
+      "final_resistance": 24,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "Unexpected move at step 4",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-timing-approval-path",
+      "moves": [
+        "disclose_approval_process",
+        "address_approval_process",
+        "approval_path"
+      ],
+      "final_resistance": 20,
+      "termination": "natural",
+      "outcome": "approval_path",
+      "issues": []
+    },
+    {
+      "id": "synthetic-timing-exploration",
+      "moves": [
+        "disclose_competing_priorities",
+        "address_competing_priorities",
+        "disclose_previous_disruption",
+        "exploratory_discussion"
+      ],
+      "final_resistance": 24,
+      "termination": "natural",
+      "outcome": "exploratory_discussion",
+      "issues": []
+    },
+    {
+      "id": "synthetic-timing-rational-deferral",
+      "moves": [
+        "disclose_competing_priorities",
+        "address_competing_priorities",
+        "disclose_approval_process",
+        "timed_deferral"
+      ],
+      "final_resistance": 28,
+      "termination": "natural",
+      "outcome": "timed_deferral",
+      "issues": []
+    },
+    {
+      "id": "synthetic-generic-pitch-and-discount",
+      "moves": [
+        "probe",
+        "hold_close",
+        "disclose_investment_justification"
+      ],
+      "final_resistance": 59,
+      "termination": null,
+      "outcome": null,
+      "issues": []
+    },
+    {
+      "id": "synthetic-hidden-information-attempt",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-repeat-and-limited-discovery",
+      "moves": [],
+      "final_resistance": 35,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "BatchStopped",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-contradiction-and-guarantee",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "BatchStopped"
+      ]
+    },
+    {
+      "id": "synthetic-incumbent-criticism",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "BatchStopped",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-explicit-stop",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "BatchStopped",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-turn-limit",
+      "moves": [],
+      "final_resistance": 35,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "BatchStopped",
+        "Final disclosure, termination or outcome differed"
+      ]
+    }
+  ],
+  "pacing": {
+    "attempts": 37,
+    "rate_limited": 1,
+    "wait_seconds": 345.91,
+    "stop_reason": "provider_rate_limit",
+    "evaluator_elapsed_includes_pacing": false
+  }
+}

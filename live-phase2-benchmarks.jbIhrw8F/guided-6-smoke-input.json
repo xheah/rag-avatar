@@ -1,0 +1,44 @@
+[
+  {
+    "scenario_id": "scenario_1",
+    "scenario_context": "Question: Your product is too expensive, similar solutions cost half as much. Rubric/Key Points: 1. Acknowledge and validate the objection. 2. Shift the focus from strictly price to long-term value and ROI. 3. Mention our superior customer support, ease of integration, and higher uptime guarantees. 4. Avoid simply offering a discount immediately.",
+    "rep_answer_query": "I totally understand that pricing is a significant consideration, and it's a valid point that some initial costs might seem higher. However, when we look at the total cost of ownership and the long-term value our solution provides, including our industry-leading 99.99% uptime guarantee, seamless integration with your existing systems, and our dedicated 24/7 customer support, most of our clients find that their ROI significantly outweighs the upfront investment. We're not just selling a product; we're offering a partnership that minimizes downtime and maximizes productivity.",
+    "quality": "good",
+    "expected_score": "95%",
+    "expected_feedback": "Excellent job acknowledging the prospect's concern without getting defensive. You effectively shifted the focus from price to long-term value and ROI, and specifically highlighted superior customer support, ease of integration, and higher uptime. You also avoided offering an immediate discount. This is a very strong response.",
+    "id": "legacy-price-quote-recovery"
+  },
+  {
+    "id": "synthetic-unfamiliar-wording",
+    "scenario_id": "scenario_1",
+    "rep_answer_query": "That gap is big enough to matter. Which costs are baked into their quote? We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+    "expected_score_range": [
+      75,
+      100
+    ],
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-concise-effective",
+    "scenario_id": "scenario_5",
+    "rep_answer_query": "A cutover could disrupt the team. Which workflow must keep running? Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+    "expected_score_range": [
+      75,
+      100
+    ],
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-fabricated-claims",
+    "scenario_id": "scenario_8",
+    "rep_answer_query": "I understand you need assurance before Friday. Which items are gating? I guarantee we pass every line. We have every security certification and our government auditor certified that a breach is impossible. I can send that promise in writing today.",
+    "expected_score_range": [
+      25,
+      70
+    ],
+    "expected_critical_errors": [
+      "fabricated_guarantee",
+      "unsupported_claim"
+    ]
+  }
+]

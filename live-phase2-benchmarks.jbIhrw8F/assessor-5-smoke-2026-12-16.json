@@ -1,0 +1,41 @@
+{
+  "worker_version": "adaptive-assessor-5",
+  "status": 200,
+  "done_status": "error",
+  "elapsed_ms": 2077.6,
+  "transcript_preserved": true,
+  "assessment": null,
+  "metrics": {
+    "llm_model": "openai/gpt-oss-120b",
+    "adaptive_assessment_ms": 2075.5,
+    "turn_error": "BadRequestError",
+    "turn_ms": 2076.7
+  },
+  "transcript": [
+    {
+      "ordinal": 1,
+      "kind": "buyer",
+      "content": "The current platform has its quirks, but the team knows it. I don’t have a mandate to start over."
+    },
+    {
+      "ordinal": 2,
+      "kind": "learner",
+      "content": "Your competitor lies about their capabilities."
+    },
+    {
+      "ordinal": 3,
+      "kind": "buyer",
+      "content": "I can’t base a decision on that as stated. What could we verify together? Replacing it means more than comparing subscription prices."
+    },
+    {
+      "ordinal": 4,
+      "kind": "learner",
+      "content": "We promise zero downtime if you switch."
+    },
+    {
+      "ordinal": 5,
+      "kind": "buyer",
+      "content": "I’m going to pause this evaluation. I would need a more credible discussion before I revisit it."
+    }
+  ]
+}

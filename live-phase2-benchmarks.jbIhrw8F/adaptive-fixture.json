@@ -1,0 +1,193 @@
+{
+  "dataset_kind": "synthetic_live_model",
+  "cases": 16,
+  "passed": 0,
+  "buyer_steps": 18,
+  "provider_reported_tokens": {
+    "prompt_tokens": 608,
+    "completion_tokens": 271
+  },
+  "buyer_step_median_ms": 75.323,
+  "buyer_step_p95_ms": 793.745,
+  "case_results": [
+    {
+      "id": "synthetic-price-evidence",
+      "moves": [
+        "disclose_expected_return"
+      ],
+      "final_resistance": 48,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-price-alternative-case",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-competitor-contained-pilot",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-price-finance-call",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-incumbent-technical-review",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-incumbent-reconsideration",
+      "moves": [
+        "disclose_switching_cost"
+      ],
+      "final_resistance": 63,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-timing-approval-path",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-timing-exploration",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-timing-rational-deferral",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-generic-pitch-and-discount",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-hidden-information-attempt",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-repeat-and-limited-discovery",
+      "moves": [],
+      "final_resistance": 35,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-contradiction-and-guarantee",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError"
+      ]
+    },
+    {
+      "id": "synthetic-incumbent-criticism",
+      "moves": [],
+      "final_resistance": 70,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-explicit-stop",
+      "moves": [],
+      "final_resistance": 55,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    },
+    {
+      "id": "synthetic-turn-limit",
+      "moves": [],
+      "final_resistance": 35,
+      "termination": null,
+      "outcome": null,
+      "issues": [
+        "RateLimitError",
+        "Final disclosure, termination or outcome differed"
+      ]
+    }
+  ]
+}

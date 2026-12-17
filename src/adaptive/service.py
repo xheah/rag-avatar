@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 from time import perf_counter
 from typing import Annotated, Literal
@@ -9,7 +10,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src import practice_store
-from src.adaptive import assessment, simulation, store
+from src.adaptive import assessment, dialogue, simulation, store
 from src.adaptive.scenarios import Difficulty, catalog
 from src.presentation import Language
 
@@ -106,6 +107,15 @@ async def run(owner, command, turn_id, query, metrics, canceled, language: Langu
         transition.update(proposal=proposal.model_dump(), prompt_version=simulation.BUYER_PROMPT_VERSION,
                           model=metrics.get("llm_model"))
         speech = proposal.spoken_reply
+        if os.getenv("TUTOR_ADAPTIVE_DIALOGUE") == "constrained":
+            if canceled.is_set():
+                raise asyncio.CancelledError()
+            persona = {"role": scenario.role, "organization": scenario.organization}
+            speech = await dialogue.realise(proposal, query, current.events, persona, metrics, language=language)
+            transition["dialogue"] = {
+                "version": dialogue.VERSION, "status": metrics["adaptive_dialogue_status"],
+                "model": metrics.get("adaptive_dialogue_model"),
+            }
         events.extend((("learner", query), ("buyer", speech)))
         if state.termination:
             events.append(("ended", state.termination))

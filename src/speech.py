@@ -60,7 +60,10 @@ async def speak(
         await emit({"type": "audio_unavailable"})
         return
     version = os.getenv("CARTESIA_VERSION", "2026-03-01")
-    sample_rate = 16000 if video_audio else int(os.getenv("TUTOR_AUDIO_SAMPLE_RATE", "44100"))
+    try:
+        sample_rate = 16000 if video_audio else int(os.getenv("TUTOR_AUDIO_SAMPLE_RATE", "44100"))
+    except ValueError:
+        sample_rate = None
     encoding = "pcm_s16le" if video_audio else os.getenv("TUTOR_AUDIO_ENCODING", "pcm_f32le")
     if sample_rate not in (16000, 22050, 24000, 44100, 48000) or encoding not in ("pcm_f32le", "pcm_s16le"):
         metrics["tts_fallback"] = "invalid_format"
@@ -158,6 +161,10 @@ async def speak(
                 raise
             if "tts_first_pcm_ms" not in metrics:
                 metrics["tts_fallback"] = "no_audio"
+                await emit({"type": "audio_unavailable"})
+            elif not synthesis_finished:
+                metrics["tts_fallback"] = "incomplete_audio"
+                logger.warning("Speech synthesis stream closed before completion")
                 await emit({"type": "audio_unavailable"})
     except Exception as error:
         metrics["tts_fallback"] = type(error).__name__

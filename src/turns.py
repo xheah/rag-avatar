@@ -10,6 +10,8 @@ from groq import APIConnectionError, APIStatusError, APITimeoutError, RateLimitE
 
 from src import practice_store
 from src.adaptive import service as adaptive_service, store as adaptive_store
+from src.adaptive.assessment import AssessmentUnavailable
+from src.llm.diagnostics import provider_error
 from src.presentation import AvatarId, Language, voice_for
 from src.telemetry import emit as telemetry
 from src.speech import SpeechBatch, speak
@@ -36,6 +38,8 @@ def turn_error(error: Exception) -> str:
         return "That reply no longer matches this turn. Send it as a new reply."
     if isinstance(error, adaptive_store.Conflict):
         return "This role-play has moved on. Review the current turn before replying."
+    if isinstance(error, AssessmentUnavailable):
+        return "Nathan couldn’t complete the coaching review. Your conversation is saved. Try Get coaching again."
     if isinstance(error, (APIConnectionError, APIStatusError)):
         return "The tutor service is temporarily unavailable. Try again shortly."
     return "The tutor couldn’t reply. Please try again."
@@ -217,12 +221,16 @@ async def turn_events(
         except Exception as error:
             status = "error"
             metrics["turn_error"] = type(error).__name__
+            if isinstance(error, APIStatusError):
+                metrics["groq_error"] = provider_error(error)
             logger.warning("Tutor turn failed trace=%s error=%s", trace, type(error).__name__)
             event = {"type": "error", "message": turn_error(error)}
             if isinstance(error, TurnConflict):
                 event["code"] = "practice_conflict"
             if isinstance(error, adaptive_store.Conflict):
                 event["code"] = "adaptive_conflict"
+            if isinstance(error, AssessmentUnavailable):
+                event["code"] = "adaptive_assessment_unavailable"
             await output.put(event)
         finally:
             for task in (work, interrupt):

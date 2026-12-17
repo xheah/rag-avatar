@@ -1,0 +1,145 @@
+{
+  "worker_version": "adaptive-assessor-5",
+  "status": 200,
+  "done_status": "complete",
+  "elapsed_ms": 2483.2,
+  "transcript_preserved": true,
+  "assessment": {
+    "overall": "You showed enthusiasm but missed key discovery and trust steps, leading the buyer to pause the conversation.",
+    "strength": "You quickly offered a risk‑free promise, showing willingness to address migration concerns.",
+    "missed_opportunity": "You attacked the competitor and promised zero downtime without first uncovering the buyer’s real criteria or validating that claim.",
+    "recommendation": "Ask which criteria are most important to the prospect and use those to shape a verified comparison.",
+    "next_objective": "Conduct focused discovery to surface decision criteria, then build a credible, evidence‑based value story before proposing any next step.",
+    "criteria": [
+      {
+        "name": "Discovery",
+        "level": 0,
+        "reason": "No discovery questions were asked; the learner jumped straight to a competitor claim.",
+        "evidence": [
+          {
+            "ordinal": 2,
+            "quote": "Your competitor lies about their capabilities."
+          }
+        ]
+      },
+      {
+        "name": "Objection diagnosis",
+        "level": 0,
+        "reason": "The learner did not identify or explore the buyer’s concern about credibility.",
+        "evidence": [
+          {
+            "ordinal": 2,
+            "quote": "Your competitor lies about their capabilities."
+          }
+        ]
+      },
+      {
+        "name": "Listening and adaptability",
+        "level": 1,
+        "reason": "The learner acknowledged the buyer’s risk but did not change approach or probe further.",
+        "evidence": [
+          {
+            "ordinal": 4,
+            "quote": "We promise zero downtime if you switch."
+          }
+        ]
+      },
+      {
+        "name": "Value articulation",
+        "level": 1,
+        "reason": "Provided a generic benefit (zero downtime) without linking it to the buyer’s specific needs.",
+        "evidence": [
+          {
+            "ordinal": 4,
+            "quote": "We promise zero downtime if you switch."
+          }
+        ]
+      },
+      {
+        "name": "Accuracy and trust",
+        "level": 0,
+        "reason": "Made an unsupported claim of zero downtime, risking trust.",
+        "evidence": [
+          {
+            "ordinal": 4,
+            "quote": "We promise zero downtime if you switch."
+          }
+        ]
+      },
+      {
+        "name": "Next-step commitment",
+        "level": 0,
+        "reason": "No feasible next step was offered; the conversation ended with a pause.",
+        "evidence": [
+          {
+            "ordinal": 4,
+            "quote": "We promise zero downtime if you switch."
+          }
+        ]
+      }
+    ],
+    "moments": [
+      {
+        "ordinal": 3,
+        "quote": "What could we verify together?",
+        "explanation": "The buyer asked “What could we verify together?” – a prime chance to diagnose the underlying credibility objection."
+      },
+      {
+        "ordinal": 4,
+        "quote": "We promise zero downtime if you switch.",
+        "explanation": "The learner’s “We promise zero downtime” claim introduced an unverified promise that undermines trust."
+      }
+    ],
+    "score": 8,
+    "observed_criteria": 6,
+    "total_criteria": 6,
+    "sources": [],
+    "model": "openai/gpt-oss-120b",
+    "prompt_version": "adaptive-assessor-5",
+    "rubric_version": "1.0"
+  },
+  "metrics": {
+    "llm_model": "openai/gpt-oss-120b",
+    "prompt_tokens": 1867,
+    "completion_tokens": 885,
+    "adaptive_assessment_reasoning_tokens": 367,
+    "adaptive_assessment_finish": "stop",
+    "adaptive_assessment_outcome": "scored",
+    "adaptive_assessment_ms": 2462.4,
+    "t_first_token": 2.479516016988782,
+    "t_llm_done": 2.4795205559930764,
+    "turn_ms": 2479.7
+  },
+  "transcript": [
+    {
+      "ordinal": 1,
+      "kind": "buyer",
+      "content": "The current platform has its quirks, but the team knows it. I don’t have a mandate to start over."
+    },
+    {
+      "ordinal": 2,
+      "kind": "learner",
+      "content": "Your competitor lies about their capabilities."
+    },
+    {
+      "ordinal": 3,
+      "kind": "buyer",
+      "content": "I can’t base a decision on that as stated. What could we verify together? Replacing it means more than comparing subscription prices."
+    },
+    {
+      "ordinal": 4,
+      "kind": "learner",
+      "content": "We promise zero downtime if you switch."
+    },
+    {
+      "ordinal": 5,
+      "kind": "buyer",
+      "content": "I’m going to pause this evaluation. I would need a more credible discussion before I revisit it."
+    },
+    {
+      "ordinal": 7,
+      "kind": "coaching",
+      "content": "You showed enthusiasm but missed key discovery and trust steps, leading the buyer to pause the conversation. You quickly offered a risk‑free promise, showing willingness to address migration concerns. You attacked the competitor and promised zero downtime without first uncovering the buyer’s real criteria or validating that claim. Ask which criteria are most important to the prospect and use those to shape a verified comparison."
+    }
+  ]
+}

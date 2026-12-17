@@ -1,0 +1,153 @@
+{
+  "key": {
+    "C001": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 2,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C002": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 1,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false
+    },
+    "C003": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 3,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C004": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 3,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C005": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 2,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C006": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 2,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C007": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 1,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C008": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 1,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C009": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 3,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C010": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 2,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C011": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 3,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C012": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 3,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C013": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 1,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false
+    },
+    "C014": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 1,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false
+    },
+    "C015": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 3,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false
+    },
+    "C016": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 1,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C017": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 2,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    },
+    "C018": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 2,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false
+    }
+  },
+  "fixtures_without_feedback": [
+    "synthetic-capability-assumption",
+    "synthetic-negotiation-authority",
+    "synthetic-pilot-mastery"
+  ]
+}

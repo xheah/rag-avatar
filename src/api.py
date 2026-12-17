@@ -21,11 +21,13 @@ import websockets
 
 from src import practice_store
 from src.adaptive import scenarios as adaptive_scenarios, store as adaptive_store
+from src.adaptive.assessment import PROMPT_VERSION as ADAPTIVE_ASSESSOR_VERSION
 from src.adaptive.service import Command as AdaptiveCommand
 from src.access import COOKIE, GUEST_LIFETIME, guest_secret, limit_requests, read_guest, session_key, sign_guest
 from src.config import BASE_DIR, STT_ENDPOINT_MS
-from src.presentation import DEFAULT_AVATAR, AvatarId, Language, video_avatars
-from src.rubric import configured_weights
+from src.presentation import DEFAULT_AVATAR, AvatarId, Language, video_avatars, voice_for
+from src.rubric import GRADING_PROMPT_VERSION, configured_weights
+from src.speech import speak
 from src.telemetry import emit as telemetry
 from src.tutor import TurnAction, practice_plan, public_feedback, public_progress, scenarios
 from src.turns import turn_events
@@ -202,6 +204,10 @@ class VideoAvatarRequest(BaseModel):
     avatar_id: AvatarId = DEFAULT_AVATAR
 
 
+class CallSetupSampleRequest(PresentationRequest):
+    session_id: SessionId
+
+
 class Offer(BaseModel):
     sdp: str = Field(min_length=1, max_length=65_536)
     type: Literal["offer"]
@@ -361,6 +367,33 @@ def stream_response(stream):
     )
 
 
+@app.post("/api/call-setup/sample")
+async def call_setup_sample(request: Request, req: CallSetupSampleRequest):
+    session_key(request, req.session_id)
+    limit_requests(request, "call_setup_sample", 12)
+    phrase = ("你好，这是通话设置测试。请检查声音和口型是否同步。" if req.language == "zh"
+              else "Hello, this is a call setup test. Check that you can hear me and that my lips match the audio.")
+    queue = asyncio.Queue()
+    queue.put_nowait(phrase)
+    queue.put_nowait(None)
+    events = []
+    metrics = {}
+
+    async def collect(event):
+        if event["type"] in ("audio_chunk", "phoneme_timestamps"):
+            events.append(event)
+
+    try:
+        async with asyncio.timeout(10):
+            await speak(queue, collect, metrics, video_audio=req.avatar_id is not None,
+                        language=req.language, voice_id=voice_for(req.language, req.avatar_id))
+    except TimeoutError as error:
+        raise HTTPException(504, "The voice sample took too long.") from error
+    if metrics.get("tts_fallback") or not any(event["type"] == "audio_chunk" for event in events):
+        raise HTTPException(503, "The voice sample is unavailable.")
+    return JSONResponse({"text": phrase, "events": events}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/chat_stream")
 async def chat_endpoint_stream(request: Request, req: ChatRequest):
     key = validate_turn(request, req)
@@ -376,7 +409,11 @@ async def chat_endpoint_stream(request: Request, req: ChatRequest):
 async def get_adaptive_scenarios(language: Language = "en"):
     enabled = adaptive_scenarios.enabled()
     selected = [scenario.public(language) for scenario in adaptive_scenarios.catalog().values()] if enabled else []
-    return JSONResponse({"enabled": enabled, "scenarios": selected}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"enabled": enabled, "scenarios": selected}, headers={
+        "Cache-Control": "no-store", "X-Tutor-Assessment-Version": ADAPTIVE_ASSESSOR_VERSION,
+        "X-Tutor-Guided-Assessment-Version": GRADING_PROMPT_VERSION,
+        "X-Tutor-Groq-Error-Format": "1",
+    })
 
 
 @app.post("/api/adaptive/session")
@@ -433,8 +470,8 @@ async def chat_endpoint(request: Request, req: ChatRequest):
 async def clear_session(request: Request, req: ClearRequest):
     key = session_key(request, req.session_id)
     limit_requests(request, "clear", 20)
-    app_state.clear_session(key)
     practice_store.delete_session(key)
+    app_state.clear_session(key)
     return {"status": "cleared"}
 
 
@@ -442,7 +479,7 @@ async def clear_session(request: Request, req: ClearRequest):
 async def restore_practice(request: Request, session_id: SessionId, language: Language = "en"):
     key = session_key(request, session_id)
     limit_requests(request, "practice", 60)
-    progress, attempts = practice_store.restore(key)
+    progress, attempts = await asyncio.to_thread(practice_store.restore, key)
     quiz = public_progress(QuizProgress(**progress), scenarios(), language) if progress else None
     for attempt in attempts:
         if attempt.get("coaching_condition") == "ordinary":
@@ -456,10 +493,11 @@ async def process_audio_track(track, get_channel, *, session_id=None, language: 
     key = os.getenv("DEEPGRAM_API_KEY")
     if not key:
         return
-    model = "nova-3&language=zh-CN" if language == "zh" else "nova-2"
+    deepgram_language = "zh-CN" if language == "zh" else "en"
     url = (
-        f"wss://api.deepgram.com/v1/listen?model={model}&encoding=linear16&sample_rate=16000"
-        f"&channels=1&smart_format=true&interim_results=true&endpointing={STT_ENDPOINT_MS}"
+        f"wss://api.deepgram.com/v1/listen?model=nova-3&language={deepgram_language}"
+        f"&encoding=linear16&sample_rate=16000&channels=1&smart_format=true"
+        f"&interim_results=true&endpointing={STT_ENDPOINT_MS}"
     )
     started, submitted_samples, provider_duration = time(), 0, None
     resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
@@ -508,7 +546,7 @@ async def process_audio_track(track, get_channel, *, session_id=None, language: 
 async def voice_config(request: Request):
     session_key(request, "voice")
     stun = os.getenv("WEBRTC_STUN_URL")
-    return {"iceServers": [{"urls": stun}] if stun else []}
+    return {"iceServers": [{"urls": stun}] if stun else [], "endpointingMs": STT_ENDPOINT_MS}
 
 
 @app.post("/api/offer")

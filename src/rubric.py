@@ -7,9 +7,10 @@ import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic_core import PydanticCustomError
 
 RUBRIC_VERSION = "1.0"
-GRADING_PROMPT_VERSION = "guided-5"
+GRADING_PROMPT_VERSION = "guided-6.1"
 ANCHORS = {
     "acknowledgement": (
         "Ignores or dismisses the concern.",
@@ -66,8 +67,27 @@ ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 Level = Annotated[int, Field(strict=True, ge=0, le=4)]
 
 
+class AssessmentEvidenceError(ValueError):
+    """A review cited evidence outside its permitted source."""
+
+
 QUOTE_PAIRS = {('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’")}
 QUOTE_VARIANTS = {char: f"[{group}]" for group in ("'‘’", '"“”') for char in group}
+
+
+def transcript_excerpts(transcript, max_length):
+    """Yield bounded, contiguous excerpts for a grader to reference by ID."""
+    for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？])|\n+", transcript):
+        remaining = sentence.strip()
+        while remaining:
+            end = len(remaining)
+            if end > max_length:
+                end = remaining.rfind(" ", 0, max_length + 1)
+                if end <= 0:
+                    break
+            quote, remaining = remaining[:end].strip(), remaining[end:].lstrip()
+            if quote:
+                yield quote
 
 
 def transcript_quote(evidence, transcript, max_length):
@@ -128,7 +148,7 @@ class Criterion(CriterionFeedback):
     @model_validator(mode="after")
     def positive_level_requires_evidence(self):
         if self.level and not self.evidence.strip():
-            raise ValueError("Positive levels require a transcript quote")
+            raise PydanticCustomError("missing_evidence", "Positive levels require a transcript quote")
         return self
 
 
@@ -162,21 +182,28 @@ class Assessment(AssessmentFeedback):
             raise ValueError("Each competency must appear once")
         if any(c.level >= 2 for c in self.criteria) and not self.strength.strip():
             raise ValueError("Observable competency requires one coaching strength")
-        if self.insufficient_evidence and (self.strength.strip() or any(c.level for c in self.criteria)):
-            raise ValueError("An unassessable response cannot receive credit or a strength")
+        if self.insufficient_evidence and (self.strength.strip() or self.critical_errors or any(c.level for c in self.criteria)):
+            raise ValueError("An unassessable response cannot receive credit, a strength or critical flags")
         if self.critical_errors and next(c.level for c in self.criteria if c.id == "relevant_response") > 2:
             raise ValueError("Material critical errors are incompatible with a high accuracy level")
         return self
 
-    def verify(self, scenario_id, transcript, passages):
+    def verify(self, scenario_id, transcript, passages, *, exact_evidence=False):
         if self.scenario_id != scenario_id:
             raise ValueError("Assessment belongs to another scenario")
         for item in (*self.criteria, *self.critical_errors):
             if item.evidence:
-                limit = CRITERION_QUOTE_LIMIT if isinstance(item, Criterion) else SHORT_TEXT_LIMIT
-                item.evidence = transcript_quote(item.evidence, transcript, limit)
+                if exact_evidence and item.evidence in transcript:
+                    continue
+                try:
+                    if exact_evidence:
+                        raise ValueError("Evidence must match the selected original excerpt")
+                    limit = CRITERION_QUOTE_LIMIT if isinstance(item, Criterion) else SHORT_TEXT_LIMIT
+                    item.evidence = transcript_quote(item.evidence, transcript, limit)
+                except ValueError as error:
+                    raise AssessmentEvidenceError(str(error)) from None
         if self.source_id is not None and self.source_id not in {passage.id for passage in passages}:
-            raise ValueError("Assessment cited an unavailable playbook passage")
+            raise AssessmentEvidenceError("Assessment cited an unavailable playbook passage")
         return self
 
 

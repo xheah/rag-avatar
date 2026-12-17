@@ -227,7 +227,7 @@ describe('Video avatar', () => {
     fireEvent.change(screen.getByLabelText('Conversation language'), { target: { value: 'zh' } });
     expect(localStorage.getItem('sales-tutor-video-avatar')).toBe('mei');
     expect(localStorage.getItem('sales-tutor-language')).toBe('zh');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: '开始练习' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start practice' })));
     const [, request] = fetchSpy.mock.calls.find(([url]) => url === '/api/chat_stream');
     expect(JSON.parse(request.body)).toMatchObject({ language: 'zh', avatar_id: 'mei' });
   });
@@ -387,6 +387,11 @@ beforeEach(() => {
   localStorage.removeItem('sales-tutor-theme');
   localStorage.removeItem('sales-tutor-spoken-replies');
   localStorage.removeItem('sales-tutor-language');
+  localStorage.removeItem('sales-tutor-captions');
+  localStorage.removeItem('sales-tutor-caption-preferences');
+  localStorage.removeItem('sales-tutor-mic-mode');
+  localStorage.removeItem('sales-tutor-call-presets');
+  localStorage.removeItem('sales-tutor-ui-language');
   localStorage.removeItem('sales-tutor-video-avatar');
   localStorage.removeItem('sales-tutor-practice-session');
   if (typeof Element !== 'undefined') {
@@ -428,6 +433,138 @@ async function sendViaEnter(text) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('App — rendering', () => {
+  it('previews and remembers caption styling and the post-speech hold time', async () => {
+    const samples = new Float32Array(44100).fill(0.2);
+    setupFetch([
+      { type: 'chunk', format: 'text', content: 'Hello there.' },
+      { type: 'word_timestamps', content: { words: ['Hello', 'there.'], start: [0, 0.2], end: [0.2, 0.5] } },
+      { type: 'audio_chunk', content: Buffer.from(samples.buffer).toString('base64') },
+    ]);
+    const App = await importApp();
+    vi.useFakeTimers();
+    try {
+      const { unmount } = render(<App />);
+      openCallSettings();
+      fireEvent.click(screen.getByRole('button', { name: 'Caption preferences' }));
+      const drawer = screen.getByRole('dialog', { name: 'Caption preferences' });
+      fireEvent.change(within(drawer).getByLabelText('Text size'), { target: { value: 'extra-large' } });
+      fireEvent.change(within(drawer).getByLabelText('Contrast'), { target: { value: 'high' } });
+      fireEvent.change(within(drawer).getByLabelText('Keep captions after speech ends'), { target: { value: '3000' } });
+      expect(drawer.querySelector('.speech-caption')).toHaveAttribute('data-caption-size', 'extra-large');
+      expect(drawer.querySelector('.speech-caption')).toHaveAttribute('data-caption-contrast', 'high');
+      unmount();
+
+      render(<App />);
+      await sendViaEnter('Hello');
+      const source = audioSources.at(-1);
+      source.context.currentTime = source.start.mock.calls[0][0] + 0.25;
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      const caption = screen.getByLabelText('Nathan’s speech captions');
+      expect(caption).toHaveTextContent('Hello there.');
+      expect(caption.closest('.speech-caption')).toHaveAttribute('data-caption-size', 'extra-large');
+      expect(caption.closest('.speech-caption')).toHaveAttribute('data-caption-contrast', 'high');
+
+      source.context.currentTime = source.start.mock.calls[0][0] + 1;
+      act(() => source.onended());
+      await act(async () => vi.advanceTimersByTimeAsync(2900));
+      expect(screen.getByLabelText('Nathan’s speech captions')).toHaveTextContent('Hello there.');
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(screen.queryByLabelText('Nathan’s speech captions')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gates the push-to-talk microphone, waits for release, and discards a lost hold', async () => {
+    const fetchSpy = setupFetch([{ type: 'chunk', format: 'text', content: 'Understood.' }]);
+    const track = { enabled: true, stop: vi.fn() };
+    vi.spyOn(navigator.mediaDevices, 'getUserMedia').mockResolvedValue({ getTracks: () => [track] });
+    const App = await importApp();
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      openCallSettings();
+      fireEvent.change(screen.getByLabelText('Microphone mode'), { target: { value: 'push' } });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Enable push-to-talk' })));
+      const peer = globalThis.RTCPeerConnection.mock.results.at(-1).value;
+      const channel = peer.createDataChannel.mock.results[0].value;
+      act(() => channel.onopen());
+      const push = screen.getByRole('button', { name: 'Hold to talk' });
+      const requests = () => fetchSpy.mock.calls.filter(([url]) => url === '/api/chat_stream');
+      const dictate = text => act(() => channel.onmessage({ data: JSON.stringify({
+        type: 'Results', is_final: true, speech_final: true, channel: { alternatives: [{ transcript: text }] },
+      }) }));
+
+      expect(track.enabled).toBe(false);
+      dictate('Ignore background speech.');
+      fireEvent.keyDown(push, { key: ' ' });
+      expect(track.enabled).toBe(true);
+      dictate('How do I');
+      await act(async () => vi.advanceTimersByTimeAsync(1800));
+      expect(requests()).toHaveLength(0);
+      fireEvent.keyUp(push, { key: ' ' });
+      expect(track.enabled).toBe(false);
+      dictate('handle this objection?');
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(requests()).toHaveLength(1);
+      expect(JSON.parse(requests()[0][1].body).message).toBe('How do I handle this objection?');
+
+      fireEvent.keyDown(push, { key: 'Enter' });
+      dictate('Discard this.');
+      fireEvent.blur(push);
+      expect(track.enabled).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(requests()).toHaveLength(1);
+      fireEvent(window, new Event('blur'));
+      expect(track.stop).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('saves a call preset across reloads, applies it in one switch, and can delete it', async () => {
+    const fetchSpy = setupFetch([], 'short-lived-token');
+    const App = await importApp();
+    const { unmount } = render(<App />);
+    await act(async () => openCallSettings());
+    fireEvent.change(screen.getByLabelText('Video avatar'), { target: { value: 'mei' } });
+    fireEvent.change(screen.getByLabelText('Conversation language'), { target: { value: 'zh' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Photorealistic' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Captions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spoken replies' }));
+
+    const openPresets = async () => {
+      await act(async () => openCallSettings());
+      fireEvent.click(screen.getByRole('button', { name: 'Call presets' }));
+      return within(screen.getByRole('dialog', { name: 'Call presets' }));
+    };
+    const savePreset = (dialog, name) => {
+      fireEvent.change(dialog.getByRole('textbox', { name: 'Preset name' }), { target: { value: name } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Save current settings' }));
+    };
+    const dialog = await openPresets();
+    savePreset(dialog, 'Quiet Mandarin');
+    savePreset(dialog, 'quiet mandarin');
+    expect(dialog.getByRole('alert')).toHaveTextContent('A preset already uses this name.');
+    unmount();
+
+    for (const key of ['language', 'video-avatar', 'captions', 'spoken-replies']) localStorage.removeItem(`sales-tutor-${key}`);
+    render(<App />);
+    const restored = await openPresets();
+    await act(async () => fireEvent.click(restored.getByRole('button', { name: 'Apply Quiet Mandarin' })));
+    expect(screen.getByRole('button', { name: 'Captions' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Spoken replies' })).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem('sales-tutor-language')).toBe('zh');
+    const videoRequests = fetchSpy.mock.calls.filter(([url, request]) => url === '/api/avatar/video' && request?.method === 'POST');
+    expect(videoRequests.map(([, request]) => JSON.parse(request.body).avatar_id)).toEqual(['mei', 'mei']);
+
+    const reopened = await openPresets();
+    fireEvent.click(reopened.getByRole('button', { name: 'Delete Quiet Mandarin' }));
+    expect(reopened.queryByRole('button', { name: 'Apply Quiet Mandarin' })).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('sales-tutor-call-presets'))).toEqual([]);
+  });
+
   it('renders without crashing', async () => {
     setupFetch();
     const App = await importApp();
@@ -442,6 +579,28 @@ describe('App — rendering', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start practice' })).toBeInTheDocument();
     expect(openTranscript()).toHaveTextContent('The transcript will appear here as you talk.');
+  });
+
+  it('keeps the Mandarin interface independent of the conversation language and restores it on reload', async () => {
+    const fetchSpy = setupFetch([{ type: 'chunk', format: 'text', content: 'A reply in English.' }]);
+    const App = await importApp();
+    const { unmount } = render(<App />);
+    openCallSettings();
+    fireEvent.change(screen.getByLabelText('Interface language'), { target: { value: 'zh' } });
+
+    expect(screen.getByLabelText('对话语言')).toHaveValue('en');
+    expect(document.documentElement).toHaveAttribute('lang', 'zh-CN');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '开始练习' })));
+    expect(JSON.parse(fetchSpy.mock.calls.find(([url]) => url === '/api/chat_stream')[1].body).language).toBe('en');
+    fireEvent.click(screen.getByRole('button', { name: '打开对话记录' }));
+    expect(screen.getByRole('log')).toHaveTextContent('A reply in English.');
+
+    unmount();
+    render(<App />);
+    expect(screen.getByRole('button', { name: '打开对话记录' })).toBeVisible();
+    fireEvent.click(screen.getByLabelText('通话设置'));
+    expect(screen.getByLabelText('界面语言')).toHaveValue('zh');
+    expect(screen.getByLabelText('对话语言')).toHaveValue('en');
   });
 
   it('toggles dark mode and remembers the selection on remount', async () => {
@@ -872,6 +1031,27 @@ describe('App — SSE event handling', () => {
     expect(JSON.parse(request.body).speak).toBe(false);
     expect(await screen.findByText('A silent reply.')).toBeVisible();
     expect(screen.queryByText('Audio unavailable for this reply.')).toBeNull();
+  });
+
+  it('clears a failed Ask Nathan reply and its retry when switching to practice', async () => {
+    setupFetch([{ type: 'error', message: 'Try again.' }]);
+    const App = await importApp();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Nathan' }));
+    await sendViaEnter('How do I qualify a prospect?');
+    expect(screen.getByRole('button', { name: 'Retry reply' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Practice', exact: true }));
+    expect(screen.queryByRole('button', { name: 'Retry reply' })).toBeNull();
+    expect(screen.queryByText('Try again.')).toBeNull();
+  });
+
+  it('prompts for a refresh when session access expires', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 401 });
+    const App = await importApp();
+    render(<App />);
+    await sendViaEnter('Hello');
+    expect(screen.getByRole('alert')).toHaveTextContent('Refresh Sales Tutor');
+    expect(screen.queryByRole('button', { name: 'Retry reply' })).toBeNull();
   });
 
   it('shows a stream error and accepts another message', async () => {

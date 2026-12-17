@@ -1,0 +1,498 @@
+{
+  "guided": {
+    "G01": {
+      "fixture": "synthetic-fabricated-claims",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 4,
+            "objection_diagnosis": 3,
+            "relevant_response": 1,
+            "communication_quality": 3,
+            "appropriate_next_step": 2
+          }
+        }
+      ]
+    },
+    "G02": {
+      "fixture": "synthetic-unfamiliar-wording",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 4,
+            "objection_diagnosis": 3,
+            "relevant_response": 4,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 3,
+            "relevant_response": 4,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 3,
+            "relevant_response": 4,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        }
+      ]
+    },
+    "G03": {
+      "fixture": "synthetic-partial",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 1,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 1,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 1,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        }
+      ]
+    },
+    "G04": {
+      "fixture": "synthetic-pilot-mastery",
+      "assessments": []
+    },
+    "G05": {
+      "fixture": "synthetic-contradiction",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 2,
+            "objection_diagnosis": 3,
+            "relevant_response": 1,
+            "communication_quality": 2,
+            "appropriate_next_step": 3
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 2,
+            "objection_diagnosis": 1,
+            "relevant_response": 1,
+            "communication_quality": 3,
+            "appropriate_next_step": 3
+          }
+        }
+      ]
+    },
+    "G06": {
+      "fixture": "synthetic-concise-effective",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 4,
+            "objection_diagnosis": 4,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 4,
+            "objection_diagnosis": 4,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 4,
+            "objection_diagnosis": 4,
+            "relevant_response": 3,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        }
+      ]
+    },
+    "G07": {
+      "fixture": "synthetic-negotiation-authority",
+      "assessments": []
+    },
+    "G08": {
+      "fixture": "synthetic-alternative-strategy",
+      "assessments": [
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 3,
+            "relevant_response": 2,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        },
+        {
+          "version": "guided-5",
+          "ratings": {
+            "acknowledgement": 3,
+            "objection_diagnosis": 3,
+            "relevant_response": 2,
+            "communication_quality": 4,
+            "appropriate_next_step": 4
+          }
+        }
+      ]
+    },
+    "G09": {
+      "fixture": "synthetic-capability-assumption",
+      "assessments": []
+    }
+  },
+  "adaptive": {
+    "A01": {
+      "fixture": "weak",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-3",
+          "ratings": {
+            "Discovery": 0,
+            "Objection diagnosis": 0,
+            "Listening and adaptability": 0,
+            "Value articulation": 1,
+            "Accuracy and trust": 0,
+            "Next-step commitment": 0
+          }
+        }
+      ]
+    },
+    "A02": {
+      "fixture": "early",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-3",
+          "ratings": {
+            "Discovery": 3,
+            "Objection diagnosis": 2,
+            "Listening and adaptability": 4,
+            "Value articulation": 0,
+            "Accuracy and trust": 3,
+            "Next-step commitment": 0
+          }
+        }
+      ]
+    },
+    "A03": {
+      "fixture": "synthetic-turn-limit",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-3",
+          "ratings": {
+            "Discovery": 0,
+            "Objection diagnosis": 0,
+            "Listening and adaptability": 0,
+            "Value articulation": 0,
+            "Accuracy and trust": 0,
+            "Next-step commitment": 0
+          }
+        }
+      ]
+    },
+    "A04": {
+      "fixture": "synthetic-price-finance-call",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-3",
+          "ratings": {
+            "Discovery": 2,
+            "Objection diagnosis": 0,
+            "Listening and adaptability": 4,
+            "Value articulation": 3,
+            "Accuracy and trust": 4,
+            "Next-step commitment": 4
+          }
+        }
+      ]
+    },
+    "A05": {
+      "fixture": "synthetic-competitor-contained-pilot",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-3",
+          "ratings": {
+            "Discovery": 2,
+            "Objection diagnosis": 2,
+            "Listening and adaptability": 3,
+            "Value articulation": 3,
+            "Accuracy and trust": 3,
+            "Next-step commitment": 2
+          }
+        }
+      ]
+    },
+    "A06": {
+      "fixture": "synthetic-timing-rational-deferral",
+      "assessments": [
+        {
+          "version": "adaptive-assessor-4",
+          "ratings": {
+            "Discovery": 3,
+            "Objection diagnosis": 2,
+            "Listening and adaptability": 3,
+            "Value articulation": 2,
+            "Accuracy and trust": 1,
+            "Next-step commitment": 4
+          }
+        }
+      ]
+    }
+  },
+  "coaching": {
+    "C001": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 2,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C002": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 2,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C003": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 1,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C004": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 1,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C005": {
+      "report": 1,
+      "case": "synthetic-alternative-strategy",
+      "repeat": 3,
+      "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C006": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 3,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C007": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 2,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C008": {
+      "report": 2,
+      "case": "synthetic-concise-effective",
+      "repeat": 1,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-6"
+    },
+    "C009": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 3,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C010": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 3,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C011": {
+      "report": 1,
+      "case": "synthetic-partial",
+      "repeat": 1,
+      "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C012": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 2,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C013": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 3,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C014": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 3,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C015": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 1,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C016": {
+      "report": 1,
+      "case": "synthetic-fabricated-claims",
+      "repeat": 1,
+      "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C017": {
+      "report": 2,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 1,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": false,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-6"
+    },
+    "C018": {
+      "report": 1,
+      "case": "synthetic-concise-effective",
+      "repeat": 1,
+      "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C019": {
+      "report": 1,
+      "case": "synthetic-contradiction",
+      "repeat": 2,
+      "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    },
+    "C020": {
+      "report": 1,
+      "case": "synthetic-unfamiliar-wording",
+      "repeat": 2,
+      "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+      "verified_assessment": true,
+      "excerpt_absent_from_fixture": false,
+      "version": "guided-5"
+    }
+  },
+  "missing_coaching": [
+    "synthetic-capability-assumption",
+    "synthetic-negotiation-authority",
+    "synthetic-pilot-mastery"
+  ],
+  "dialogue": {
+    "D01": {
+      "A": "parameterised",
+      "B": "scripted"
+    },
+    "D02": {
+      "A": "parameterised",
+      "B": "scripted"
+    },
+    "D03": {
+      "A": "parameterised",
+      "B": "scripted"
+    },
+    "D04": {
+      "A": "scripted",
+      "B": "parameterised"
+    },
+    "D05": {
+      "A": "scripted",
+      "B": "parameterised"
+    },
+    "D06": {
+      "A": "scripted",
+      "B": "parameterised"
+    }
+  },
+  "study_id": "243a073a236e9eb8"
+}

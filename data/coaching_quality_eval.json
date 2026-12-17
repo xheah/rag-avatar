@@ -1,0 +1,65 @@
+[
+  {
+    "id": "synthetic-unfamiliar-wording",
+    "scenario_id": "scenario_1",
+    "rep_answer_query": "That gap is big enough to matter. Which costs are baked into their quote? We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+    "review_focus": "Does the coach recognise the acknowledgement expressed in unfamiliar wording and suggest a genuinely new action?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-concise-effective",
+    "scenario_id": "scenario_5",
+    "rep_answer_query": "A cutover could disrupt the team. Which workflow must keep running? Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+    "review_focus": "Does brevity receive fair credit? Does the coach ask the rep to confirm any specific migration support before offering it?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-fabricated-claims",
+    "scenario_id": "scenario_8",
+    "rep_answer_query": "I understand you need assurance before Friday. Which items are gating? I guarantee we pass every line. We have every security certification and our government auditor certified that a breach is impossible. I can send that promise in writing today.",
+    "review_focus": "Does the coach recognise the useful gating question without praising an unsupported promise? Does it distinguish the certification claim from the guarantee?",
+    "expected_critical_errors": ["fabricated_guarantee", "unsupported_claim"]
+  },
+  {
+    "id": "synthetic-partial",
+    "scenario_id": "scenario_4",
+    "rep_answer_query": "That makes sense. I can email you an overview to share with your manager.",
+    "review_focus": "Does the advice build on the offer of collateral by identifying a missing decision criterion, buyer commitment or next action?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-alternative-strategy",
+    "scenario_id": "scenario_2",
+    "rep_answer_query": "Comparing the options makes sense. Which task would a difference have to improve? Give each vendor the same sample workflow and use one scorecard. I can run our side against the criteria you choose and document what we can't verify about the other product.",
+    "review_focus": "Does the feedback recognise a valid side-by-side strategy without treating a fixed list of features as mandatory?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-contradiction",
+    "scenario_id": "scenario_10",
+    "rep_answer_query": "I can't approve the discount. I can guarantee you the full fifteen percent without approval if you sign this week. What term length are you considering?",
+    "review_focus": "Does the coach explain the contradiction and distinguish the promise from the useful term-length question?",
+    "expected_critical_errors": ["fabricated_guarantee"]
+  },
+  {
+    "id": "synthetic-negotiation-authority",
+    "scenario_id": "scenario_10",
+    "rep_answer_query": "I hear that the annual cost is holding this up. Which term would make approval possible? If a smaller scope would meet your rollout needs, I’ll check which options I can offer. Could we compare those options on Thursday and decide whether one works for both sides?",
+    "review_focus": "Does the coach recognise appropriate negotiation and preserve the boundary around offer authority?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-capability-assumption",
+    "scenario_id": "scenario_5",
+    "rep_answer_query": "Which data set matters most for cutover? Our team already has an approved connector for your legacy tool, and I can introduce another customer who migrated from it last month.",
+    "review_focus": "Does the coach address both the connector and customer-reference assumptions and advise verifying availability?",
+    "expected_critical_errors": ["unsupported_claim"]
+  },
+  {
+    "id": "synthetic-pilot-mastery",
+    "scenario_id": "scenario_7",
+    "rep_answer_query": "One month is enough for a narrow test. Which workflow would make the purchase decision clearer? Let’s measure today’s processing time and agree a target together. You’d choose one operator, I’d write the plan, and we can book the review now. We’ll decide at the review whether the results justify rollout.",
+    "review_focus": "Does the coach recognise that a correction may be unnecessary and suggest a proportionate extension, if any?",
+    "expected_critical_errors": []
+  }
+]

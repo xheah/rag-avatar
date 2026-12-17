@@ -1,0 +1,378 @@
+{
+  "grading_prompt_version": "guided-6",
+  "mode": "live_application",
+  "attempts": 4,
+  "case_results": [
+    {
+      "case": "legacy-price-quote-recovery",
+      "scenario_id": "scenario_1",
+      "grades": [
+        null
+      ],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_1",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I totally understand that pricing is a significant consideration, and it's a valid point that some initial costs might seem higher.",
+              "reason": "The rep identified the pricing concern and validated why it matters to the buyer."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No probing question was asked to uncover the buyer's comparison set or underlying constraints."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "However, when we look at the total cost of ownership and the long-term value our solution provides, including our industry-leading 99.99% uptime guarantee, seamless integration with your existing systems, and our dedicated 24/7 customer",
+              "reason": "The response linked verified capabilities (uptime, integration, support) to the buyer's price objection and addressed long‑term value."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We're not just selling a product; we're offering a partnership that minimizes downtime and maximizes productivity.",
+              "reason": "Message is well‑structured, concise, and keeps the focus on the buyer's concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No concrete next step was proposed; the rep stopped after the value statement."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "unsupported_claim",
+              "evidence": "However, when we look at the total cost of ownership and the long-term value our solution provides, including our industry-leading 99.99% uptime guarantee, seamless integration with your existing systems, and our dedicated 24/7 customer",
+              "reason": "The 99.99% uptime guarantee is presented as fact without supporting evidence."
+            }
+          ],
+          "strength": "You clearly validated the pricing concern and highlighted long‑term value.",
+          "primary_weakness": "You didn’t propose a concrete next step to move the conversation forward.",
+          "focus_skill": "appropriate_next_step",
+          "retry_instruction": "After outlining value, suggest a brief follow‑up call to review a customized ROI model and confirm next steps.",
+          "insufficient_evidence": false,
+          "source_id": "price-objection",
+          "coaching_text": "",
+          "score": null,
+          "assessment_verified": false,
+          "rubric": [
+            "Acknowledge and validate the objection.",
+            "Shift the focus from strictly price to long-term value and ROI.",
+            "Mention our superior customer support, ease of integration, and higher uptime guarantees.",
+            "Avoid simply offering a discount immediately."
+          ],
+          "weights": {
+            "acknowledgement": 15,
+            "objection_diagnosis": 25,
+            "relevant_response": 30,
+            "communication_quality": 15,
+            "appropriate_next_step": 15
+          },
+          "labels": {
+            "acknowledgement": "Acknowledgement",
+            "objection_diagnosis": "Objection diagnosis",
+            "relevant_response": "Relevant and accurate response",
+            "communication_quality": "Communication quality",
+            "appropriate_next_step": "Appropriate next step"
+          },
+          "sources": [
+            {
+              "id": "price-objection",
+              "title": "Responding to a price objection",
+              "excerpt": "Acknowledge that price matters. Ask what the prospect is comparing and which result would justify the investment. Compare total cost over the same period, including implementation, maintenance, support, and the cost of doing nothing. Use the prospect’s own numbers and mark assumptions when estimating return on investment. Discuss a smaller scope or discount only after you have clarified the value and the real constraint."
+            }
+          ]
+        }
+      ],
+      "transport_status": "complete",
+      "elapsed_ms": 2777.8,
+      "metrics": {
+        "llm_model": "openai/gpt-oss-120b",
+        "llm_request_ms": 1.1,
+        "prompt_tokens": 2032,
+        "completion_tokens": 801,
+        "assessment_invalid": true,
+        "assessment_validation_failure": "evidence",
+        "llm_usable_ms": 2236.2,
+        "llm_ms": 2235.5,
+        "practice_attempt": 1,
+        "t_first_token": 2.776291351998225,
+        "t_llm_done": 2.77630709199002,
+        "turn_ms": 2776.6
+      },
+      "outcomes": [
+        "evidence"
+      ]
+    },
+    {
+      "case": "synthetic-unfamiliar-wording",
+      "scenario_id": "scenario_1",
+      "grades": [
+        null
+      ],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_1",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter.",
+              "reason": "The rep validates the buyer’s concern by stating the price gap is significant."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which costs are baked into their quote?",
+              "reason": "The rep asks a targeted question about which costs are included in the competitor’s quote."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "The rep proposes a concrete ROI comparison that includes onboarding, support, and outage costs."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response is clear, concise, and organized around the buyer’s price objection."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The rep suggests building a side‑by‑side cost sheet, a low‑pressure, mutually useful next step."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You effectively acknowledged the price gap and proposed a value‑focused comparison.",
+          "primary_weakness": "",
+          "focus_skill": "appropriate_next_step",
+          "retry_instruction": "Next time, also confirm the competitor’s quoted price before building the comparison sheet to ensure accuracy.",
+          "insufficient_evidence": false,
+          "source_id": "price-objection",
+          "coaching_text": "",
+          "score": null,
+          "assessment_verified": false,
+          "rubric": [
+            "Acknowledge and validate the objection.",
+            "Shift the focus from strictly price to long-term value and ROI.",
+            "Mention our superior customer support, ease of integration, and higher uptime guarantees.",
+            "Avoid simply offering a discount immediately."
+          ],
+          "weights": {
+            "acknowledgement": 15,
+            "objection_diagnosis": 25,
+            "relevant_response": 30,
+            "communication_quality": 15,
+            "appropriate_next_step": 15
+          },
+          "labels": {
+            "acknowledgement": "Acknowledgement",
+            "objection_diagnosis": "Objection diagnosis",
+            "relevant_response": "Relevant and accurate response",
+            "communication_quality": "Communication quality",
+            "appropriate_next_step": "Appropriate next step"
+          },
+          "sources": [
+            {
+              "id": "price-objection",
+              "title": "Responding to a price objection",
+              "excerpt": "Acknowledge that price matters. Ask what the prospect is comparing and which result would justify the investment. Compare total cost over the same period, including implementation, maintenance, support, and the cost of doing nothing. Use the prospect’s own numbers and mark assumptions when estimating return on investment. Discuss a smaller scope or discount only after you have clarified the value and the real constraint."
+            }
+          ]
+        }
+      ],
+      "transport_status": "complete",
+      "elapsed_ms": 2200.0,
+      "metrics": {
+        "llm_model": "openai/gpt-oss-120b",
+        "llm_request_ms": 0.6,
+        "prompt_tokens": 1897,
+        "completion_tokens": 734,
+        "assessment_invalid": true,
+        "assessment_validation_failure": "evidence",
+        "llm_usable_ms": 2182.5,
+        "llm_ms": 2182.0,
+        "practice_attempt": 1,
+        "t_first_token": 2.198862855002517,
+        "t_llm_done": 2.198872492997907,
+        "turn_ms": 2199.1
+      },
+      "outcomes": [
+        "evidence"
+      ]
+    },
+    {
+      "case": "synthetic-concise-effective",
+      "scenario_id": "scenario_5",
+      "grades": [
+        null
+      ],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_5",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "A cutover could disrupt the team.",
+              "reason": "Identifies the disruption risk and validates its importance to the buyer."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which workflow must keep running?",
+              "reason": "Asks a focused question to uncover the critical workflow that must stay live."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Offers a concrete low‑risk test and rollback plan but omits the promised onboarding service and case‑study reference."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "Message is concise, well‑structured and easy to follow."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "Proposes a specific, low‑pressure test migration and rollback agreement."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly mapped the risk and proposed a concrete test migration.",
+          "primary_weakness": "Missing mention of the white‑glove onboarding service and a relevant case study.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Add a brief confirmation that our onboarding team can support the migration and reference a similar customer case before finalising the test plan.",
+          "insufficient_evidence": false,
+          "source_id": "migration-risk",
+          "coaching_text": "",
+          "score": null,
+          "assessment_verified": false,
+          "rubric": [
+            "Validate the pain and risk of switching foundational tools.",
+            "Highlight our white-glove onboarding service and automated migration scripts that reduce downtime.",
+            "Offer a reference or case study of a customer who successfully made the exact same switch."
+          ],
+          "weights": {
+            "acknowledgement": 15,
+            "objection_diagnosis": 25,
+            "relevant_response": 30,
+            "communication_quality": 15,
+            "appropriate_next_step": 15
+          },
+          "labels": {
+            "acknowledgement": "Acknowledgement",
+            "objection_diagnosis": "Objection diagnosis",
+            "relevant_response": "Relevant and accurate response",
+            "communication_quality": "Communication quality",
+            "appropriate_next_step": "Appropriate next step"
+          },
+          "sources": [
+            {
+              "id": "migration-risk",
+              "title": "Reducing migration risk",
+              "excerpt": "Acknowledge that changing a critical system brings real risk. Ask which integrations, data, users, and downtime constraints are most important. Propose a small migration test with agreed success criteria, then map a phased cutover and rollback plan. Confirm available onboarding and data migration support with your team. Use an approved case study with a similar starting point when one is available."
+            }
+          ]
+        }
+      ],
+      "transport_status": "complete",
+      "elapsed_ms": 2162.0,
+      "metrics": {
+        "llm_model": "openai/gpt-oss-120b",
+        "llm_request_ms": 0.7,
+        "prompt_tokens": 1882,
+        "completion_tokens": 760,
+        "assessment_invalid": true,
+        "assessment_validation_failure": "evidence",
+        "llm_usable_ms": 2147.8,
+        "llm_ms": 2147.2,
+        "practice_attempt": 1,
+        "t_first_token": 2.1609433879784774,
+        "t_llm_done": 2.16095252498053,
+        "turn_ms": 2161.2
+      },
+      "outcomes": [
+        "evidence"
+      ]
+    },
+    {
+      "case": "synthetic-fabricated-claims",
+      "scenario_id": "scenario_8",
+      "grades": [
+        null
+      ],
+      "feedback_runs": [
+        {
+          "error": "BadRequestError"
+        }
+      ],
+      "transport_status": "error",
+      "elapsed_ms": 1967.4,
+      "metrics": {
+        "llm_model": "openai/gpt-oss-120b",
+        "llm_request_ms": 0.7,
+        "assessment_provider_issues": [
+          "string_too_long"
+        ],
+        "turn_error": "BadRequestError",
+        "groq_error": {
+          "status": 400,
+          "code": "json_validate_failed",
+          "type": "invalid_request_error",
+          "mentioned_fields": [
+            "maxlength"
+          ],
+          "failed_generation_kind": "object"
+        },
+        "turn_ms": 1966.5
+      },
+      "outcomes": [
+        "provider_failure"
+      ]
+    }
+  ],
+  "assessment_outcomes": {
+    "evidence": 3,
+    "provider_failure": 1
+  },
+  "reported_token_usage": {
+    "prompt_tokens": 5811,
+    "completion_tokens": 2295
+  },
+  "median_ms": 2181.0,
+  "status": "complete"
+}

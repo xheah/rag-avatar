@@ -1,0 +1,6 @@
+{
+  "batch": "adaptive-fixture",
+  "attempts": 97,
+  "rate_limited": 1,
+  "stop_reason": "provider_rate_limit"
+}

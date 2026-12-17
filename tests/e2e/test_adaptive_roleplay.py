@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -5,7 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from src.adaptive import assessment
-from tests.backend.test_adaptive import EVIDENCE_PROPOSAL, PRICE_QUESTION, ROI_QUESTION, completed_review
+from tests.backend.test_adaptive import EVIDENCE_PROPOSAL, PRICE_QUESTION, ROI_QUESTION, roi_reference, selected_review
 from tests.e2e.test_practice_session import open_transcript, practice_server, send_text, voice_practice_page
 
 
@@ -29,10 +30,13 @@ def select_roleplay(page, *, start=False):
 def test_adaptive_text_conversation_resumes_and_links_independent_coaching(practice_server, adaptive_enabled,
                                                                           text_browser, monkeypatch):
     url, _, _ = practice_server
-    grade = AsyncMock(return_value=SimpleNamespace(
-        model="fixture", usage=None,
-        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=completed_review().model_dump_json()))],
-    ))
+    async def respond(**request):
+        content = json.dumps(selected_review(roi_reference(request)))
+        return SimpleNamespace(model="fixture", usage=None, choices=[
+            SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=content)),
+        ])
+
+    grade = AsyncMock(side_effect=respond)
     monkeypatch.setattr(assessment, "get_async_llm_client",
                         lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=grade))))
     page = text_browser.new_page(viewport={"width": 320, "height": 620}, reduced_motion="reduce")
@@ -50,7 +54,7 @@ def test_adaptive_text_conversation_resumes_and_links_independent_coaching(pract
         page.reload()
         select_roleplay(page)
         transcript = open_transcript(page)
-        expect(transcript.get_by_role("article", name="You")).to_have_text(f"You{ROI_QUESTION}")
+        expect(transcript.get_by_role("article", name="You").get_by_text(ROI_QUESTION, exact=True)).to_be_visible()
         expect(transcript.get_by_role("article", name="Nathan · Prospect")).to_have_count(2)
         expect(transcript.get_by_text("Our finance director signs off.", exact=False)).to_have_count(0)
         page.keyboard.press("Escape")

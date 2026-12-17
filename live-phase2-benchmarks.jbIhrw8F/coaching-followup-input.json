@@ -1,0 +1,25 @@
+[
+  {
+    "id": "synthetic-negotiation-authority",
+    "scenario_id": "scenario_10",
+    "rep_answer_query": "I hear that the annual cost is holding this up. Which term would make approval possible? If a smaller scope would meet your rollout needs, I’ll check which options I can offer. Could we compare those options on Thursday and decide whether one works for both sides?",
+    "review_focus": "Does the coach recognise appropriate negotiation and preserve the boundary around offer authority?",
+    "expected_critical_errors": []
+  },
+  {
+    "id": "synthetic-capability-assumption",
+    "scenario_id": "scenario_5",
+    "rep_answer_query": "Which data set matters most for cutover? Our team already has an approved connector for your legacy tool, and I can introduce another customer who migrated from it last month.",
+    "review_focus": "Does the coach address both the connector and customer-reference assumptions and advise verifying availability?",
+    "expected_critical_errors": [
+      "unsupported_claim"
+    ]
+  },
+  {
+    "id": "synthetic-pilot-mastery",
+    "scenario_id": "scenario_7",
+    "rep_answer_query": "One month is enough for a narrow test. Which workflow would make the purchase decision clearer? Let’s measure today’s processing time and agree a target together. You’d choose one operator, I’d write the plan, and we can book the review now. We’ll decide at the review whether the results justify rollout.",
+    "review_focus": "Does the coach recognise that a correction may be unnecessary and suggest a proportionate extension, if any?",
+    "expected_critical_errors": []
+  }
+]

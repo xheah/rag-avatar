@@ -1,10 +1,161 @@
 from copy import deepcopy
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
+from groq import BadRequestError, RateLimitError
 
+from src.ingestion.evaluate_paced import (
+    BatchStopped, Pacer, benchmark_slot, merge_answers, resume_adaptive, resume_answers, resume_grading,
+)
 from src.ingestion.human_evaluation import absolute_agreement_icc, evaluate, import_ratings, paired_changes, quadratic_kappa, spearman, template
 from src.ingestion.report_telemetry import report
+from src.llm.diagnostics import provider_error
 from src.rubric import ANCHORS, DEFAULT_WEIGHTS
+
+
+async def test_evaluation_pacer_waits_before_provider_deadline_and_enforces_cap(monkeypatch):
+    now = [100.0]
+
+    async def advance(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr("src.ingestion.evaluate_paced.monotonic", lambda: now[0])
+    monkeypatch.setattr("src.ingestion.evaluate_paced.asyncio.sleep", advance)
+    create = AsyncMock(return_value=SimpleNamespace(usage=SimpleNamespace(total_tokens=3000)))
+    pace = Pacer(create, max_calls=2, tokens_per_minute=7000)
+    await pace.prepare(5500)
+    await pace(messages=[], max_completion_tokens=2400)
+    await pace.prepare(5500)
+    assert now[0] == 162.0
+    await pace(messages=[], max_completion_tokens=2400)
+    with pytest.raises(BatchStopped, match="request_ceiling"):
+        await pace(messages=[])
+    assert create.await_count == 2
+
+
+async def test_evaluation_pacer_stops_at_long_provider_reset():
+    response = httpx.Response(429, headers={"Retry-After": "600"}, request=httpx.Request("POST", "http://fixture"))
+    create = AsyncMock(side_effect=RateLimitError("rate limited", response=response, body=None))
+    pace = Pacer(create, max_calls=186, tokens_per_minute=7000)
+    with pytest.raises(RateLimitError):
+        await pace(messages=[])
+    with pytest.raises(BatchStopped, match="provider_rate_limit"):
+        await pace(messages=[])
+    assert create.await_count == 1
+    assert pace.last_rate_limit == {"retry-after": "600"}
+
+
+def test_groq_error_diagnostics_exclude_raw_transcript_and_credentials():
+    response = httpx.Response(400, request=httpx.Request("POST", "http://fixture"))
+    error = BadRequestError(
+        "Provider rejected the output", response=response,
+        body={"error": {"code": "json_validate_failed", "param": "response_format",
+                        "message": "json_schema rejected a field containing gsk_test_secret and the learner reply",
+                        "failed_generation": '{"advice":"private learner text"}'}},
+    )
+    assert provider_error(error) == {
+        "status": 400, "code": "json_validate_failed", "param": "response_format",
+        "mentioned_fields": ["json_schema"], "failed_generation_kind": "object",
+    }
+
+
+async def test_evaluation_pacer_applies_request_window_and_serializes_benchmarks(monkeypatch, tmp_path):
+    now = [100.0]
+
+    async def advance(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr("src.ingestion.evaluate_paced.monotonic", lambda: now[0])
+    monkeypatch.setattr("src.ingestion.evaluate_paced.asyncio.sleep", advance)
+    monkeypatch.setattr("src.ingestion.evaluate_paced.gettempdir", lambda: str(tmp_path))
+    create = AsyncMock(return_value=SimpleNamespace(usage=None))
+    pace = Pacer(create, max_calls=2, tokens_per_minute=7000, requests_per_minute=1)
+    await pace(messages=[])
+    await pace(messages=[])
+    assert now[0] == 162
+    with benchmark_slot(), pytest.raises(BatchStopped, match="already running"), benchmark_slot():
+        pytest.fail("Two local batches acquired the same provider slot")
+
+
+async def test_evaluation_pacer_rejects_requests_above_token_window():
+    create = AsyncMock()
+    pace = Pacer(create, max_calls=1, tokens_per_minute=100)
+    with pytest.raises(BatchStopped, match="request_exceeds_token_window"):
+        await pace(messages=[], max_completion_tokens=1000)
+    assert pace.attempts == 0
+    create.assert_not_awaited()
+
+
+def test_resume_only_runs_interrupted_adaptive_sequences(tmp_path):
+    progress = {"batch": "adaptive-fixture", "attempts": 97, "stop_reason": "provider_rate_limit"}
+    rows = [
+        {"id": "complete", "issues": []},
+        {"id": "different-valid-move", "issues": ["Unexpected move at step 4"]},
+        {"id": "rate-limited", "issues": ["RateLimitError"]},
+        {"id": "unattempted", "issues": ["BatchStopped"]},
+    ]
+    fixture = [{"id": row["id"]} for row in rows]
+    (tmp_path / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+    (tmp_path / "adaptive-fixture.json").write_text(json.dumps({"case_results": rows}), encoding="utf-8")
+    assert resume_adaptive(tmp_path, fixture) == (fixture[2:], 97)
+
+
+def test_resume_merges_completed_ask_answers_without_repeating_them(tmp_path):
+    queries = [{"question": question} for question in ("completed", "interrupted", "unattempted")]
+    completed = {"id": "completed", "answer": "Existing answer.", "usage": {"prompt_tokens": 10}}
+    old = {"cases": [completed, {"id": "interrupted", "error": "RateLimitError"},
+                     {"id": "unattempted", "error": "BatchStopped"}]}
+    (tmp_path / "ask-keyword.json").write_text(json.dumps(old), encoding="utf-8")
+    remaining, saved = resume_answers(tmp_path, "ask-keyword", queries)
+    assert remaining == queries[1:]
+    new = {"cases": [{"id": row["question"], "usage": {"prompt_tokens": 20}} for row in remaining]}
+    merge_answers(new, saved, queries)
+    assert new["cases"][0] == completed
+    assert new["usage"]["prompt_tokens"] == 50
+    assert new["provider_or_output_errors"] == 0
+
+
+def test_grading_resume_skips_completed_and_invalid_model_responses(tmp_path):
+    from src.rubric import GRADING_PROMPT_VERSION
+
+    row = {"case": "partial", "outcomes": ["scored", "provider_failure", "unattempted"],
+           "feedback_runs": [{}, {"error": "RateLimitError"}, {"error": "BatchStopped"}]}
+    complete = {"case": "complete", "outcomes": ["structure", "scored", "insufficient_evidence"],
+                "feedback_runs": [{}, {}, {}]}
+    report = {"case_results": [row, complete], "grading_prompt_version": GRADING_PROMPT_VERSION}
+    (tmp_path / "grading-challenge.json").write_text(json.dumps(report), encoding="utf-8")
+    assert resume_grading(tmp_path, "grading-challenge") == {"partial": 2, "complete": 0}
+
+
+async def test_grading_report_distinguishes_insufficient_evidence_and_validation_failures(monkeypatch):
+    from src.ingestion import evaluate_grades
+    from src.llm.tutor import PracticeFeedback
+    from tests.practice_helpers import assessment
+
+    learner = "Which cost are you comparing?"
+    scored = PracticeFeedback(**assessment(learner).model_dump(), assessment_verified=True)
+    insufficient = scored.model_copy(update={"insufficient_evidence": True, "strength": ""})
+    calls = iter(("scored", "insufficient", "structure", "evidence", "provider"))
+
+    async def assess(scenario_id, document, answer, metrics, *, passages):
+        result = next(calls)
+        if result in {"evidence", "structure"}:
+            metrics["assessment_validation_failure"] = result
+            raise ValueError("unusable output")
+        if result == "provider":
+            raise TimeoutError("network")
+        return scored if result == "scored" else insufficient
+
+    monkeypatch.setattr(evaluate_grades, "assess_answer", assess)
+    row = {"scenario_id": "scenario_1", "rep_answer_query": learner, "expected_score_range": [0, 100]}
+    report = await evaluate_grades.evaluate([row], repeats=5)
+    assert report["assessment_outcomes"] == {
+        "scored": 1, "insufficient_evidence": 1, "structure": 1, "evidence": 1, "provider_failure": 1,
+    }
+    assert report["valid_assessment_rate"] == 0.5
 
 
 def test_rank_and_ordinal_agreement():
@@ -68,6 +219,27 @@ def test_independent_import_and_agreement():
     second["split"] = "development"
     with pytest.raises(ValueError, match="different dataset or split"):
         import_ratings(dataset, second)
+
+
+def test_quality_review_keeps_independent_ratings_blank_and_validates_submissions():
+    from src.ingestion.quality_review import analyse
+
+    template = {
+        "study_id": "study", "reviewer_id": "",
+        "guided": [{"id": "G01", "ratings": {"discovery": None}, "critical_errors": None}],
+        "adaptive": [], "dialogue": {"pairs": []}, "coaching": {"ratings": []},
+    }
+    key = {"study_id": "study", "guided": {"G01": {"assessments": []}}}
+    first, second = deepcopy(template), deepcopy(template)
+    first["reviewer_id"], second["reviewer_id"] = "Reviewer 1", "Reviewer 2"
+    with pytest.raises(ValueError, match="has not entered"):
+        analyse(template, key, [first, second])
+    first["guided"][0]["ratings"]["discovery"] = 2
+    second["guided"][0]["ratings"]["discovery"] = 3
+    result = analyse(template, key, [first, second])
+    assert result["human_agreement"][0]["paired_items"] == 1
+    assert result["human_agreement"][0]["exact_rate"] == 0
+    assert template["guided"][0]["ratings"]["discovery"] is None
 
 
 def test_voice_latency_and_usage_report():

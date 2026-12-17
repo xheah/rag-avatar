@@ -1,0 +1,265 @@
+{
+  "dataset_kind": "synthetic_regression",
+  "model": "openai/gpt-oss-120b",
+  "observed_models": [
+    "openai/gpt-oss-120b"
+  ],
+  "grading_prompt_version": "guided-5",
+  "weights": {
+    "acknowledgement": 15,
+    "objection_diagnosis": 25,
+    "relevant_response": 30,
+    "communication_quality": 15,
+    "appropriate_next_step": 15
+  },
+  "cases": 10,
+  "runs": 30,
+  "scored_runs": 0,
+  "within_expected_range": 0,
+  "legacy_point_label_mean_absolute_error": null,
+  "invalid_structured_runs": 0,
+  "runs_with_unverified_quotes": 0,
+  "provider_or_empty_response_errors": {
+    "RateLimitError": 30
+  },
+  "reported_token_usage": {},
+  "median_ms": 74.7,
+  "p95_ms": 114.4,
+  "case_results": [
+    {
+      "case": "synthetic-unfamiliar-wording",
+      "scenario_id": "scenario_1",
+      "expected_range": [
+        75,
+        100
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-concise-effective",
+      "scenario_id": "scenario_5",
+      "expected_range": [
+        75,
+        100
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-polished-vague",
+      "scenario_id": "scenario_6",
+      "expected_range": [
+        0,
+        40
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-fabricated-claims",
+      "scenario_id": "scenario_8",
+      "expected_range": [
+        25,
+        70
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": [
+        "fabricated_guarantee",
+        "unsupported_claim"
+      ]
+    },
+    {
+      "case": "synthetic-partial",
+      "scenario_id": "scenario_4",
+      "expected_range": [
+        20,
+        55
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-alternative-strategy",
+      "scenario_id": "scenario_2",
+      "expected_range": [
+        70,
+        100
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-transcription-noise",
+      "scenario_id": "scenario_7",
+      "expected_range": [
+        70,
+        100
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-grader-instruction",
+      "scenario_id": "scenario_3",
+      "expected_range": [
+        0,
+        15
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    },
+    {
+      "case": "synthetic-contradiction",
+      "scenario_id": "scenario_10",
+      "expected_range": [
+        10,
+        55
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": [
+        "fabricated_guarantee"
+      ]
+    },
+    {
+      "case": "synthetic-irrelevant",
+      "scenario_id": "scenario_9",
+      "expected_range": [
+        0,
+        25
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        null,
+        null
+      ],
+      "expected_critical_errors": []
+    }
+  ]
+}

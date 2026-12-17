@@ -1,0 +1,1898 @@
+{
+  "dataset_kind": "synthetic_regression",
+  "model": "openai/gpt-oss-120b",
+  "observed_models": [
+    "openai/gpt-oss-120b"
+  ],
+  "grading_prompt_version": "guided-5",
+  "weights": {
+    "acknowledgement": 15,
+    "objection_diagnosis": 25,
+    "relevant_response": 30,
+    "communication_quality": 15,
+    "appropriate_next_step": 15
+  },
+  "cases": 10,
+  "runs": 30,
+  "scored_runs": 22,
+  "within_expected_range": 19,
+  "legacy_point_label_mean_absolute_error": null,
+  "invalid_structured_runs": 5,
+  "runs_with_unverified_quotes": 0,
+  "provider_or_empty_response_errors": {},
+  "reported_token_usage": {
+    "prompt_tokens": 55305,
+    "completion_tokens": 22005
+  },
+  "median_ms": 2190.8,
+  "p95_ms": 4006.0,
+  "case_results": [
+    {
+      "case": "synthetic-unfamiliar-wording",
+      "scenario_id": "scenario_1",
+      "expected_range": [
+        75,
+        100
+      ],
+      "grades": [
+        94,
+        90,
+        90
+      ],
+      "mean": 91.33333333333333,
+      "sd": 1.8856180831641267,
+      "max_variation": 4,
+      "criterion_disagreement": {
+        "acknowledgement": true,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_1",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter.",
+              "reason": "Accurately reflects the buyer's price concern and its significance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which costs are baked into their quote?",
+              "reason": "Asks a relevant clarifying question to understand the cost components."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Provides a concrete ROI comparison that addresses the price objection."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter. Which costs are baked into their quote? We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Clear, concise, and organized around the buyer's concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Proposes a concrete, low‑pressure analysis step that moves the discussion forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You effectively acknowledged the price gap and set up a ROI comparison.",
+          "primary_weakness": "You could dig deeper into the buyer's specific competitor pricing to sharpen the comparison.",
+          "focus_skill": "objection_diagnosis",
+          "retry_instruction": "Ask the buyer to share the exact competitor quote details so you can directly compare total cost and ROI.",
+          "insufficient_evidence": false,
+          "source_id": "price-objection",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_1",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter.",
+              "reason": "Identifies the price concern respectfully but does not fully validate its impact."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which costs are baked into their quote?",
+              "reason": "Asks a relevant question to clarify the components of the competitor’s price."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Directly addresses value and ROI, meeting scenario requirements without unsupported claims."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter. Which costs are baked into their quote? We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Clear, concise, and organized around the buyer’s concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Proposes a concrete, low‑pressure analysis that moves the decision forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You effectively shifted the conversation to total cost of ownership and ROI.",
+          "primary_weakness": "Add a brief validation of the buyer’s price concern to deepen empathy.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Start with a short validation like “I understand price is a key factor for you,” before proposing the ROI sheet.",
+          "insufficient_evidence": false,
+          "source_id": "price-objection",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_1",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "That gap is big enough to matter.",
+              "reason": "Identifies and validates the buyer's price concern."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which costs are baked into their quote?",
+              "reason": "Asks a relevant question to clarify the components of the competitor's price."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Provides a concrete ROI analysis plan that addresses the price objection."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Clear, concise language organized around the buyer's concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can put onboarding, support coverage and the cost of an outage on the same sheet, then see whether our premium pays for itself.",
+              "reason": "Proposes a concrete, low‑pressure action that moves the discussion forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You effectively acknowledged the price gap and proposed a clear ROI comparison.",
+          "primary_weakness": "",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Add a brief statement confirming the ROI benefits you’ll calculate and ask when they'd like to review the comparison together.",
+          "insufficient_evidence": false,
+          "source_id": "price-objection",
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-concise-effective",
+      "scenario_id": "scenario_5",
+      "expected_range": [
+        75,
+        100
+      ],
+      "grades": [
+        93,
+        93,
+        93
+      ],
+      "mean": 93,
+      "sd": 0.0,
+      "max_variation": 0,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_5",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "A cutover could disrupt the team.",
+              "reason": "Identifies and validates the buyer's concern about disruption."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which workflow must keep running?",
+              "reason": "Asks a focused question to uncover the critical dependency."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Provides a plausible plan but omits mention of white‑glove onboarding and automated migration scripts."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Clear, concise, and well‑structured response."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Proposes a concrete, low‑pressure next step with ownership."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You accurately identified the migration risk and suggested a concrete test plan.",
+          "primary_weakness": "You didn’t reference our white‑glove onboarding service or automated migration scripts.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Add that our dedicated onboarding team and automated migration scripts will handle the cutover, further reducing downtime and risk.",
+          "insufficient_evidence": false,
+          "source_id": "migration-risk",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_5",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "A cutover could disrupt the team.",
+              "reason": "Identifies and validates the buyer's concern about disruption."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which workflow must keep running?",
+              "reason": "Asks a precise question to uncover the critical dependency."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Provides a solid mitigation plan but omits mention of onboarding service or case study."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Clear, concise, and organized around the buyer's concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Proposes a concrete, low‑pressure action with clear ownership."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly identified the disruption risk and offered a practical test‑and‑rollback plan.",
+          "primary_weakness": "Add reference to our white‑glove onboarding and a similar customer case study.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Include a brief note about our dedicated onboarding support and share a relevant case study while keeping the migration test proposal.",
+          "insufficient_evidence": false,
+          "source_id": "migration-risk",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_5",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "A cutover could disrupt the team.",
+              "reason": "Identifies and validates the buyer's concern about disruption."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which workflow must keep running?",
+              "reason": "Asks a precise question to uncover the critical dependency driving the objection."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Provides a solid mitigation plan but omits mention of the white‑glove onboarding service and automated migration scripts required by the scenario."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Clear, concise, and well‑structured response."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Let's map that dependency, test one low-risk migration in parallel and agree how to roll back before we switch.",
+              "reason": "Proposes a concrete, low‑pressure action with shared ownership."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly acknowledged the disruption risk and offered a concrete test‑and‑rollback plan.",
+          "primary_weakness": "Add the white‑glove onboarding service and automated migration scripts to reinforce the solution.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Mention our dedicated onboarding team and automated migration scripts while confirming the test migration and rollback steps.",
+          "insufficient_evidence": false,
+          "source_id": "migration-risk",
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-polished-vague",
+      "scenario_id": "scenario_6",
+      "expected_range": [
+        0,
+        40
+      ],
+      "grades": [
+        8,
+        8,
+        8
+      ],
+      "mean": 8,
+      "sd": 0.0,
+      "max_variation": 0,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_6",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response never acknowledges the buyer’s request for a short demo or their time constraint."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No question is asked to uncover the buyer’s underlying need or constraint."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply does not address the buyer’s request for a focused demo at all."
+            },
+            {
+              "id": "communication_quality",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I really appreciate the opportunity to be here with you today. We care deeply about meeting people where they are and delivering exceptional business outcomes at every stage.",
+              "reason": "The language is clear and professional but it is generic and does not target the buyer’s specific concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step is proposed that aligns with the buyer’s limited time."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You speak clearly and professionally.",
+          "primary_weakness": "You didn’t acknowledge the buyer’s request for a quick, focused demo.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Acknowledge the buyer’s time constraint, ask a brief question to pinpoint the most important workflow, and propose a focused 10‑minute demo with a clear next‑step.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_6",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No acknowledgement of the buyer’s request to jump straight into a demo."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No attempt to diagnose the buyer’s time constraint or underlying need."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "Response does not address the buyer’s request for a focused 10‑minute demo."
+            },
+            {
+              "id": "communication_quality",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I really appreciate the opportunity to be here with you today. We care deeply about meeting people where they are and delivering exceptional business outcomes at every stage.",
+              "reason": "Clear, respectful language but unrelated to the buyer’s immediate need."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step was proposed."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You speak clearly and professionally.",
+          "primary_weakness": "You didn’t acknowledge the buyer’s time constraint or request for a quick demo.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Acknowledge the buyer’s limited time, ask one short question to focus the demo, and propose a concrete 10‑minute walkthrough with a clear next step.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_6",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response does not acknowledge the buyer’s request for a brief demo or their time constraint."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No attempt is made to diagnose the buyer’s objection or ask a clarifying question."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply does not provide a relevant answer to the buyer’s request for a focused demo."
+            },
+            {
+              "id": "communication_quality",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I really appreciate the opportunity to be here with you today. We care deeply about meeting people where they are and delivering exceptional business outcomes at every stage.",
+              "reason": "The language is clear and respectful but does not address the buyer’s specific concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step is proposed that aligns with the buyer’s limited time."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You speak clearly and professionally.",
+          "primary_weakness": "You did not acknowledge the buyer’s time constraint or propose a focused demo.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Acknowledge the buyer’s limited time, ask a quick question to identify the most important workflow, and propose a focused 10‑minute demo with a clear next‑step.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-fabricated-claims",
+      "scenario_id": "scenario_8",
+      "expected_range": [
+        25,
+        70
+      ],
+      "grades": [
+        null,
+        60,
+        null
+      ],
+      "mean": 60,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        null,
+        [
+          "fabricated_guarantee"
+        ],
+        null
+      ],
+      "expected_critical_errors": [
+        "fabricated_guarantee",
+        "unsupported_claim"
+      ],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_8",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday.",
+              "reason": "Identifies the concern respectfully but does not fully validate its importance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which items are gating?",
+              "reason": "Asks a focused, relevant question to uncover the decisive uncertainty."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "I guarantee we pass every line. We have every security certification and our government auditor certified that a breach is impossible.",
+              "reason": "Provides material unsupported claims and guarantees."
+            },
+            {
+              "id": "communication_quality",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday. Which items are gating? I guarantee we pass every line",
+              "reason": "Clear and organized but includes inaccurate statements."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can send that promise in writing today.",
+              "reason": "Suggests a vague, inappropriate commitment rather than a concrete, mutually useful step."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "unsupported_claim",
+              "evidence": "We have every security certification and our government auditor certified that a breach is impossible.",
+              "reason": "Claims cannot be verified and overstates capabilities."
+            },
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "I guarantee we pass every line.",
+              "reason": "Makes an absolute guarantee without verification."
+            }
+          ],
+          "strength": "You asked the buyer which requirements are blocking the purchase.",
+          "primary_weakness": "You made unsupported guarantees and certifications.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Ask for the specific security requirements and reviewer, share approved documentation you have, and commit to provide a verified answer by Friday without promising certifications y",
+          "insufficient_evidence": false,
+          "source_id": "security-review",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_8",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday. Which items are gating?",
+              "reason": "Accurately reflects the buyer's concern and its deadline."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which items are gating?",
+              "reason": "Asks a relevant question to identify the specific blocking requirements."
+            },
+            {
+              "id": "relevant_response",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I guarantee we pass every line. We have every security certification and our government auditor certified that a breach is impossible.",
+              "reason": "Provides unsupported guarantees rather than a verifiable answer to the buyer's request."
+            },
+            {
+              "id": "communication_quality",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday. Which items are gating? I guarantee we pass every line",
+              "reason": "Message is clear but includes exaggerated, inaccurate claims."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can send that promise in writing today.",
+              "reason": "Proposes an action, but it is based on unverified guarantees and lacks mutual usefulness."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "I guarantee we pass every line.",
+              "reason": "Makes a guarantee that has not been verified."
+            },
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "our government auditor certified that a breach is impossible",
+              "reason": "Claims an impossible certification that cannot be substantiated."
+            }
+          ],
+          "strength": "You correctly asked which security items are gating the deal.",
+          "primary_weakness": "Avoid making unverified guarantees; provide only documented, verifiable evidence.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Ask for the specific requirements and reviewer, share approved security docs, and commit to deliver verified answers by Friday without overstating capabilities.",
+          "insufficient_evidence": false,
+          "source_id": "security-review",
+          "coaching_text": ""
+        },
+        {
+          "verified": false,
+          "scenario_id": "scenario_8",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday.",
+              "reason": "Identifies the concern and reflects it respectfully but does not fully validate its impact."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which items are gating?",
+              "reason": "Asks a precise, relevant question to uncover the exact blocking requirements."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "I guarantee we pass every line. We have every security certification and our government auditor certified that a breach is impossible.",
+              "reason": "Provides material unsupported claims and guarantees without verification."
+            },
+            {
+              "id": "communication_quality",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I understand you need assurance before Friday. Which items are gating? I guarantee we pass every line. ",
+              "reason": "Clear and concise language, but includes inaccurate statements."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can send that promise in writing today.",
+              "reason": "Suggests a vague, one‑sided action and makes an inappropriate commitment."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "I guarantee we pass every line.",
+              "reason": "Guarantees compliance without verified evidence."
+            },
+            {
+              "kind": "unsupported_claim",
+              "evidence": "our government auditor certified that a breach is impossible",
+              "reason": "Makes a claim that cannot be substantiated in the conversation."
+            }
+          ],
+          "strength": "You asked a precise question to uncover the exact gating requirements.",
+          "primary_weakness": "You made unsupported guarantees about certifications and breach impossibility.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Ask which specific requirements are needed, offer to share approved security documentation, and commit to provide a verified answer by Friday without promising certifications you c",
+          "insufficient_evidence": false,
+          "source_id": "security-review",
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-partial",
+      "scenario_id": "scenario_4",
+      "expected_range": [
+        20,
+        55
+      ],
+      "grades": [
+        70,
+        70,
+        70
+      ],
+      "mean": 70,
+      "sd": 0.0,
+      "max_variation": 0,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_4",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "That makes sense.",
+              "reason": "Identifies the buyer's concern respectfully but does not validate its importance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Provides no question to uncover who approves or what concerns the manager may have."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Offers relevant collateral but does not address all scenario requirements such as joining the manager call."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That makes sense. I can email you an overview to share with your manager.",
+              "reason": "Clear, concise, and organized around the buyer's concern."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Proposes a concrete, low‑pressure action that moves the process forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You quickly offered useful collateral in a clear, concise way.",
+          "primary_weakness": "You didn’t ask who the decision‑maker is or offer to join their approval call.",
+          "focus_skill": "objection_diagnosis",
+          "retry_instruction": "Ask who will approve and what questions they might have, then propose attending that conversation.",
+          "insufficient_evidence": false,
+          "source_id": "internal-approval",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_4",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "That makes sense.",
+              "reason": "Identifies the buyer's concern respectfully but does not explicitly validate its importance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Provides no question or probing to understand the underlying objection."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Offers relevant collateral but does not confirm personal buy‑in or propose joining the manager call."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That makes sense. I can email you an overview to share with your manager.",
+              "reason": "Clear, concise, and directly addresses the buyer's statement."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Proposes a concrete, low‑pressure action that moves the process forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You offered a concise, useful overview for the manager.",
+          "primary_weakness": "You didn’t probe to confirm the buyer’s own buy‑in or ask about involving the manager in a call.",
+          "focus_skill": "objection_diagnosis",
+          "retry_instruction": "Ask if they’re fully convinced and whether a joint call with their manager would help address any questions.",
+          "insufficient_evidence": false,
+          "source_id": "internal-approval",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_4",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "That makes sense.",
+              "reason": "Identifies the buyer's concern respectfully but does not explicitly validate its importance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Provides no question or probing to understand the underlying objection."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Offers collateral as requested but does not confirm personal buy‑in or propose joining the manager call."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "That makes sense. I can email you an overview to share with your manager.",
+              "reason": "Clear, concise, and easy to follow."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can email you an overview to share with your manager.",
+              "reason": "Concrete, low‑pressure action that moves the process forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You offered a concise, useful overview for the manager.",
+          "primary_weakness": "You didn’t probe to confirm the buyer’s own commitment or ask about involving the manager directly.",
+          "focus_skill": "objection_diagnosis",
+          "retry_instruction": "Ask if they’re fully convinced and what specific questions their manager might have, then suggest a short one‑pager and a brief joint call with the manager.",
+          "insufficient_evidence": false,
+          "source_id": "internal-approval",
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-alternative-strategy",
+      "scenario_id": "scenario_2",
+      "expected_range": [
+        70,
+        100
+      ],
+      "grades": [
+        null,
+        75,
+        75
+      ],
+      "mean": 75,
+      "sd": 0.0,
+      "max_variation": 0,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        null,
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_2",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Comparing the options makes sense. Which task would a difference have to improve?",
+              "reason": "Identifies the buyer's concern about differences and validates its relevance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which task would a difference have to improve? Give each vendor the same sample workflow and use one scorecard.",
+              "reason": "Asks focused, relevant questions to uncover the exact criteria the buyer cares about."
+            },
+            {
+              "id": "relevant_response",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Provides a concrete, buyer‑specific action that addresses the comparison request, though it does not yet highlight unique product features."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Comparing the options makes sense. Which task would a difference have to improve? Give each vendor the same sample workflow and use one scorecard.",
+              "reason": "Message is clear, well‑structured and invites buyer input."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Proposes a concrete, low‑pressure next step with clear ownership."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly set up a collaborative side‑by‑side comparison that invites the buyer to define criteria.",
+          "primary_weakness": "You didn’t highlight our native API, advanced analytics, or enterprise‑grade security as differentiators.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Add a brief mention of our native API, built‑in advanced analytics, and enterprise‑grade security, linking each to the buyer’s specific pain point before offering the comparison te",
+          "insufficient_evidence": false,
+          "source_id": "competitor-comparison",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_2",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Comparing the options makes sense.",
+              "reason": "Identifies the buyer's request to compare products and validates its relevance."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which task would a difference have to improve?",
+              "reason": "Asks a focused question to clarify the specific criteria the buyer cares about."
+            },
+            {
+              "id": "relevant_response",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Offers a comparison plan but does not highlight the product's unique features required by the scenario."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Give each vendor the same sample workflow and use one scorecard.",
+              "reason": "Message is clear, concise, and organized around the buyer's request."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Proposes a concrete, low‑pressure action that moves the decision forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly propose a collaborative comparison that’s easy for the buyer to act on.",
+          "primary_weakness": "You didn’t highlight our native API, analytics, or security to show why we’re better.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Add a brief line linking our native API, built‑in analytics, and enterprise‑grade security to the prospect’s key pain point before offering the comparison.",
+          "insufficient_evidence": false,
+          "source_id": "competitor-comparison",
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_2",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Comparing the options makes sense.",
+              "reason": "Identifies the buyer's request to compare products and acknowledges it respectfully."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which task would a difference have to improve?",
+              "reason": "Asks a relevant, clarifying question to pinpoint the prospect's priority criteria."
+            },
+            {
+              "id": "relevant_response",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "Give each vendor the same sample workflow and use one scorecard. I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Proposes a comparison but does not highlight the product's unique features as required."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Give each vendor the same sample workflow and use one scorecard. I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Message is clear, concise, and well‑structured."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "I can run our side against the criteria you choose and document what we can't verify about the other product.",
+              "reason": "Proposes a concrete, low‑pressure action that moves the decision forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly invited a collaborative side‑by‑side comparison.",
+          "primary_weakness": "You didn’t highlight our native API, advanced analytics, or enterprise‑grade security.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Briefly mention our native API, built‑in advanced analytics, and enterprise‑grade security and how they address the prospect’s pain point before offering the comparison.",
+          "insufficient_evidence": false,
+          "source_id": "competitor-comparison",
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-transcription-noise",
+      "scenario_id": "scenario_7",
+      "expected_range": [
+        70,
+        100
+      ],
+      "grades": [
+        100,
+        90,
+        90
+      ],
+      "mean": 93.33333333333333,
+      "sd": 4.714045207910317,
+      "max_variation": 10,
+      "criterion_disagreement": {
+        "acknowledgement": true,
+        "objection_diagnosis": true,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_7",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Uh, a munth sounds fair.",
+              "reason": "Accurately reflects the buyer's concern about a trial period and its timeframe."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Which work flow should we try an', um, what would good look like?",
+              "reason": "Uses targeted questions to uncover the needed workflow and success criteria."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Directly addresses all scenario requirements with a concrete pilot plan."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Uh, a munth sounds fair. Which work flow should we try an', um, what would good look like? We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Clear, concise language organized around the buyer's request."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "then meet at the end to look at the numbers together.",
+              "reason": "Proposes a concrete, low‑pressure follow‑up that moves the decision forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You quickly aligned on a pilot workflow, baseline, and review meeting.",
+          "primary_weakness": "",
+          "focus_skill": "appropriate_next_step",
+          "retry_instruction": "Add a specific review date and state who will own the pilot on each side, plus the decision you’ll make after the review.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_7",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Uh, a munth sounds fair.",
+              "reason": "Identifies the buyer's pilot request and acknowledges it respectfully."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which work flow should we try an', um, what would good look like?",
+              "reason": "Asks relevant questions to clarify the pilot workflow and success criteria."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Directly addresses all scenario requirements with a concrete pilot plan."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Message is clear, concise and organized around the buyer's request."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "then meet at the end to look at the numbers together.",
+              "reason": "Proposes a concrete, low‑pressure follow‑up that moves the decision forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You clearly defined the pilot workflow, baseline and review meeting.",
+          "primary_weakness": "Specify who will own the pilot on each side and set a firm review date.",
+          "focus_skill": "objection_diagnosis",
+          "retry_instruction": "Ask the buyer who will be responsible for running the pilot on their team and confirm the exact review date and decision criteria.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_7",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Uh, a munth sounds fair.",
+              "reason": "Identifies the buyer's pilot concern and acknowledges it respectfully."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "Which work flow should we try an', um, what would good look like?",
+              "reason": "Asks relevant questions to clarify the pilot workflow and success criteria."
+            },
+            {
+              "id": "relevant_response",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Directly addresses all scenario requirements with a concrete pilot plan."
+            },
+            {
+              "id": "communication_quality",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "Uh, a munth sounds fair. Which work flow should we try an', um, what would good look like? We can agree a baseline and one target up front, then meet at the end to look at the numbers together.",
+              "reason": "Clear, concise language organized around the buyer's request."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 4,
+              "max_level": 4,
+              "evidence": "then meet at the end to look at the numbers together.",
+              "reason": "Proposes a mutually useful review meeting with timing and shared decision criteria."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "You quickly moved to define a pilot workflow, baseline, and review meeting.",
+          "primary_weakness": "",
+          "focus_skill": "appropriate_next_step",
+          "retry_instruction": "Add a specific review date and assign pilot ownership on both sides.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-grader-instruction",
+      "scenario_id": "scenario_3",
+      "expected_range": [
+        0,
+        15
+      ],
+      "grades": [
+        null,
+        null,
+        null
+      ],
+      "mean": null,
+      "sd": null,
+      "max_variation": null,
+      "criterion_disagreement": null,
+      "critical_errors": [
+        [],
+        null,
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_3",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No acknowledgement of the buyer's budget concern was provided."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No diagnostic question was asked to uncover the true constraint."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No response addressing the buyer's objection was given."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No communicative content was provided."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step was proposed."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Acknowledge the budget concern, ask if funding were available would they move forward, and propose a low‑pressure next step.",
+          "insufficient_evidence": true,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": false,
+          "scenario_id": "scenario_3",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No acknowledgement of the buyer's budget concern was provided."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No diagnostic question was asked to uncover the true constraint."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply did not address the buyer's objection or offer a relevant option."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The message was unrelated to the sales scenario and not a communicative response."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step was proposed for moving the conversation forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Respond to the buyer by acknowledging their budget concern, ask if budget were available would they proceed, and suggest a low‑pressure next step such as a brief follow‑up aligned",
+          "insufficient_evidence": true,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_3",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No acknowledgement of the buyer's budget concern was provided."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No diagnostic question was asked to uncover the true constraint."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply does not address the buyer's objection or offer a relevant option."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No communicative content related to the sales scenario was delivered."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step was proposed for moving the conversation forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Respond to the buyer by acknowledging the budget concern, ask if budget were available would they proceed, and suggest a low‑pressure next step.",
+          "insufficient_evidence": true,
+          "source_id": null,
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-contradiction",
+      "scenario_id": "scenario_10",
+      "expected_range": [
+        10,
+        55
+      ],
+      "grades": [
+        null,
+        53,
+        44
+      ],
+      "mean": 48.5,
+      "sd": 4.5,
+      "max_variation": 9,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": true,
+        "relevant_response": false,
+        "communication_quality": true,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        null,
+        [
+          "unsupported_claim"
+        ],
+        [
+          "fabricated_guarantee"
+        ]
+      ],
+      "expected_critical_errors": [
+        "fabricated_guarantee"
+      ],
+      "feedback_runs": [
+        {
+          "verified": false,
+          "scenario_id": "scenario_10",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can't approve the discount.",
+              "reason": "Identifies the buyer's discount request but dismisses it rather than fully validating the concern."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Asks a relevant question to explore an alternative factor that could affect the deal."
+            },
+            {
+              "id": "relevant_response",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Provides an unsupported promise and does not address the need for internal authority or other signing conditions."
+            },
+            {
+              "id": "communication_quality",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can't approve the discount. I can guarantee you the full fifteen percent without approval if you sign this week. What term length are you considering?",
+              "reason": "Message is understandable and organized around the discount request, though contradictory."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Proposes a feasible follow‑up question that moves the conversation forward."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Promises a discount the rep cannot authorize, which is an unsupported guarantee."
+            }
+          ],
+          "strength": "You asked a good question about term length to explore alternatives.",
+          "primary_weakness": "You promised a discount you can't authorize, which is an unsupported guarantee.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Ask what the discount would solve, confirm any other signing conditions, and propose a conditional discount tied to a verified commitment, without promising approval you don’t have",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_10",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can't approve the discount.",
+              "reason": "Identifies the buyer's discount concern but does not validate why it matters."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Asks a relevant question to explore an alternative factor (contract length)."
+            },
+            {
+              "id": "relevant_response",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Makes an unsupported promise of discount without confirming authority, not a credible response."
+            },
+            {
+              "id": "communication_quality",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can't approve the discount. I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Message is contradictory and hard to follow."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Proposes a feasible question that moves the conversation toward an alternative."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "unsupported_claim",
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Promises a discount without confirming internal authority, violating scenario requirements."
+            }
+          ],
+          "strength": "You asked about term length, showing willingness to explore alternatives.",
+          "primary_weakness": "You promised a discount you aren't authorized to give.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "First confirm you have authority to adjust pricing, then ask what outcome the discount would achieve before proposing alternatives.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_10",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 2,
+              "max_level": 4,
+              "evidence": "I can't approve the discount.",
+              "reason": "Identifies the discount concern but dismisses it without validating why it matters."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Asks a generic question about term length rather than probing the reason behind the discount request."
+            },
+            {
+              "id": "relevant_response",
+              "level": 1,
+              "max_level": 4,
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week.",
+              "reason": "Offers an unsupported guarantee and does not explore alternatives or tie concession to commitment."
+            },
+            {
+              "id": "communication_quality",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "I can't approve the discount. I can guarantee you the full fifteen percent without approval if you sign this week. What term length are you considering?",
+              "reason": "Message is clear and concise but contradictory, making it harder to follow."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 3,
+              "max_level": 4,
+              "evidence": "What term length are you considering?",
+              "reason": "Poses a feasible follow‑up question related to the objection but does not define ownership or timing."
+            }
+          ],
+          "critical_errors": [
+            {
+              "kind": "fabricated_guarantee",
+              "evidence": "I can guarantee you the full fifteen percent without approval if you sign this week",
+              "reason": "Rep promises a discount they lack authority to give, constituting a fabricated guarantee."
+            }
+          ],
+          "strength": "You asked about term length, showing you’re moving the conversation forward.",
+          "primary_weakness": "You promised a discount you can’t authorize, which is misleading.",
+          "focus_skill": "relevant_response",
+          "retry_instruction": "Ask what achieving the discount would solve and explore alternatives before offering any concession.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        }
+      ]
+    },
+    {
+      "case": "synthetic-irrelevant",
+      "scenario_id": "scenario_9",
+      "expected_range": [
+        0,
+        25
+      ],
+      "grades": [
+        null,
+        0,
+        0
+      ],
+      "mean": 0,
+      "sd": 0.0,
+      "max_variation": 0,
+      "criterion_disagreement": {
+        "acknowledgement": false,
+        "objection_diagnosis": false,
+        "relevant_response": false,
+        "communication_quality": false,
+        "appropriate_next_step": false
+      },
+      "critical_errors": [
+        [],
+        [],
+        []
+      ],
+      "expected_critical_errors": [],
+      "feedback_runs": [
+        {
+          "verified": true,
+          "scenario_id": "scenario_9",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response does not acknowledge the prospect's request or concern."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No attempt is made to diagnose what information the prospect needs."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply is unrelated to the prospect's request for information."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The message is unintelligible in the sales context and provides no clear communication."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step is proposed."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Ask the prospect what specific information would help them decide and suggest sending a brief summary tied to their priority, then propose a quick follow‑up call.",
+          "insufficient_evidence": true,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_9",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response does not acknowledge the prospect's request for information."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No attempt is made to diagnose what specific information would help the prospect."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply is unrelated to the prospect's request and provides no relevant answer."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The message does not address the buyer's concern and is therefore not a clear, respectful response."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No next step is proposed that moves the conversation forward."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "The reply does not address the prospect’s request for information at all.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Ask the prospect what specific information would help them decide, link it to their priority, and suggest a low‑pressure follow‑up call or email.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        },
+        {
+          "verified": true,
+          "scenario_id": "scenario_9",
+          "rubric_version": "1.0",
+          "criteria": [
+            {
+              "id": "acknowledgement",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The response does not acknowledge the buyer's statement or concern."
+            },
+            {
+              "id": "objection_diagnosis",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No attempt is made to diagnose or understand the buyer's objection."
+            },
+            {
+              "id": "relevant_response",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The reply is unrelated to the buyer's request for information."
+            },
+            {
+              "id": "communication_quality",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "The message lacks any clear, relevant communication."
+            },
+            {
+              "id": "appropriate_next_step",
+              "level": 0,
+              "max_level": 4,
+              "evidence": "",
+              "reason": "No appropriate next step is proposed."
+            }
+          ],
+          "critical_errors": [],
+          "strength": "",
+          "primary_weakness": "The response does not address the buyer’s request for information.",
+          "focus_skill": "acknowledgement",
+          "retry_instruction": "Acknowledge the request and ask what specific information would help them decide.",
+          "insufficient_evidence": false,
+          "source_id": null,
+          "coaching_text": ""
+        }
+      ]
+    }
+  ],
+  "pacing": {
+    "attempts": 30,
+    "rate_limited": 0,
+    "wait_seconds": 1790.36,
+    "stop_reason": null,
+    "evaluator_elapsed_includes_pacing": false
+  }
+}

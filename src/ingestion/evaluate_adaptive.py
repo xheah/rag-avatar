@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import Counter
+from contextlib import nullcontext
 import json
 from math import ceil
 from os import getenv
@@ -16,7 +17,7 @@ from src.adaptive.service import END_REQUEST
 from src.config import BASE_DIR, get_async_llm_client
 
 
-async def evaluate(rows, *, live=False):
+async def evaluate(rows, *, live=False, before_request=None):
     observations, timings, usage = [], [], Counter()
     for case in rows:
         scenario = catalog()[case["scenario"]]
@@ -32,6 +33,8 @@ async def evaluate(rows, *, live=False):
                     move = "learner_end"
                     state = state.model_copy(update={"phase": "ended", "termination": "learner"})
                 else:
+                    if live and before_request:
+                        await before_request()
                     started = perf_counter()
                     try:
                         options = simulation.eligible_moves(scenario, state, query, events)
@@ -84,7 +87,13 @@ def main():
             get_async_llm_client()
         except ValueError as error:
             parser.error(str(error))
-    report = asyncio.run(evaluate(rows, live=args.live))
+    from src.ingestion.evaluate_paced import BatchStopped, benchmark_slot
+
+    try:
+        with benchmark_slot() if args.live else nullcontext():
+            report = asyncio.run(evaluate(rows, live=args.live))
+    except BatchStopped as error:
+        parser.error(str(error))
     print(json.dumps(report, indent=2))
     return int(report["passed"] != report["cases"])
 

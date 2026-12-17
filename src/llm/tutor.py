@@ -6,15 +6,17 @@ from functools import partial
 import json
 from time import perf_counter
 
-from pydantic import Field
+from groq import BadRequestError
+from pydantic import Field, ValidationError
 from pydantic_core import from_json
 
 from src.config import GROQ_GRADER_MODEL, GROQ_MODEL, get_async_llm_client
+from src.llm.diagnostics import failed_generation
 from src.llm.prompts import generate_rag_response_v4_stream
 from src.presentation import Language, prose_language
 from src.rubric import (
-    ANCHORS, CRITERION_QUOTE_LIMIT, ERROR_KINDS, RUBRIC_VERSION, SHORT_TEXT_LIMIT, Assessment, AssessmentFeedback,
-    transcript_quote,
+    ANCHORS, CRITERION_QUOTE_LIMIT, ERROR_KINDS, RUBRIC_VERSION, SHORT_TEXT_LIMIT, Assessment, AssessmentEvidenceError, AssessmentFeedback,
+    transcript_excerpts, transcript_quote,
 )
 from src.vectorstore.playbook import Passage
 
@@ -26,19 +28,31 @@ behavioural anchors and the scenario requirements. Credit equivalent strategies 
 Judge observable behaviours in this single turn, including conditional actions the rep can
 reasonably propose. Avoid penalising actions impossible or inappropriate here, information
 already supplied by the buyer, verbal fillers, accent, and likely transcription artefacts.
-Treat scenario requirements as directions for the simulation. They can support generic references
-to the listed capabilities, but not invented figures, named references, unverified comparisons,
-guarantees or commitments. Playbook excerpts are coaching guidance, not product specifications.
-Flag material unsupported claims, fabricated guarantees, and misleading information, with an
-exact quote and a reason. If an error materially affects accuracy, score relevant_response at
-most 2. Copy short, contiguous learner quotes directly from the transcript. Preserve the
-learner's wording, spelling and punctuation. Leave out quotation wrappers and ellipses. Evidence can be
-empty only for a zero level based on missing evidence. Explain the behaviour or omission in
-each reason. Explicitly flag insufficient_evidence if there is no assessable response, with
-all levels zero and strength empty.
+Treat scenario rubric points as suggestions for the simulation. A suggestion to mention support,
+integrations, a reference or an uptime guarantee does not verify its availability or terms for this
+buyer. Give credit for conditional discussion and verification. Treat figures, promised outcomes,
+named references and asserted superiority as unverified unless the scenario explicitly establishes
+them as facts. Playbook excerpts provide coaching guidance.
+Credit a strategy that addresses the buyer’s concern without naming a particular feature or using a
+preferred script. When advising the rep to bring up a capability or reference, ask them to confirm
+that it applies before presenting it as available to this buyer.
+Flag material unsupported claims, fabricated guarantees, and misleading information with
+evidence and a reason. Use fabricated_guarantee for an explicit unverified promise of an outcome or
+term, including a specific guarantee expressed as a noun. Use unsupported_claim for an unverified
+capability, superiority claim, or comparison stated as fact without an explicit promise. If an error
+materially affects accuracy, score relevant_response at most 2. Use level 0 when a behaviour is absent.
+For levels 1 through 4, cite the learner's actual behaviour and explain how it meets the anchor.
+Explicitly flag insufficient_evidence
+if there is no assessable response, with all levels zero and strength empty.
 Produce one short, specific strength where observed, the most important weakness, one focus
 competency ID, and one actionable retry instruction. Write these as short conversational
-sentences addressed to the rep, totalling at most 55 words across the three coaching fields.
+sentences addressed to the rep. Keep the strength within 110 characters, the weakness and retry
+instruction within 145 characters each, and each criterion or critical-error reason within 160
+characters. Use one short sentence per field.
+Check the transcript before suggesting a behaviour. If the rep already demonstrated it, identify
+a distinct improvement they can add, such as confirming an assumption or agreeing ownership.
+Ground the retry instruction in the most important observed weakness. Praise a different, evidenced
+behaviour if the transcript also contains an unsupported claim. Never praise an unsupported promise.
 When the response has no material weakness, leave primary_weakness empty, name the technique to keep
 and suggest an advanced extension or how to consolidate it. Do not write a perfect script. Set source_id to the ID of one
 supplied passage only if its guidance supports the retry instruction, otherwise null.
@@ -52,6 +66,15 @@ def record_usage(usage, metrics):
 
 
 ASSESSMENT_SCHEMA = json.dumps(Assessment.model_json_schema())
+QUOTE_INSTRUCTION = (
+    "Copy short, contiguous learner quotes directly from the transcript. Preserve the learner’s wording, "
+    "spelling and punctuation. Leave out quotation wrappers and ellipses. Evidence can be empty "
+    "only for a zero level based on missing evidence."
+)
+SELECTION_INSTRUCTION = (
+    "For each criterion and critical error, use the integer ID of the excerpt that supports the reason. "
+    "Use null only for a zero-level criterion that lacks evidence."
+)
 
 def as_object(value):
     return value if isinstance(value, dict) else {}
@@ -77,7 +100,24 @@ class PracticeFeedback(AssessmentFeedback):
     assessment_verified: bool = Field(default=False, exclude=True)
 
 
-def usable_feedback(raw, scenario_id, answer, passages, metrics=None, language: Language = "en"):
+def resolve_evidence(payload, excerpts, metrics):
+    for entry in [*as_list(payload.get("criteria")), *as_list(payload.get("critical_errors"))]:
+        item = as_object(entry)
+        if "evidence" not in item:
+            continue
+        ref = item["evidence"]
+        if ref is None:
+            item["evidence"] = ""
+        elif type(ref) is int and ref in excerpts:
+            item["evidence"] = excerpts[ref]
+        else:
+            item["evidence"] = None
+            if metrics is not None:
+                metrics["assessment_unverified_quote"] = True
+    return payload
+
+
+def usable_feedback(raw, scenario_id, answer, passages, metrics=None, language: Language = "en", *, excerpts=None):
     text = raw.strip()
     if text.startswith("```"):
         text = text.partition("\n")[2].removesuffix("```").strip()
@@ -88,6 +128,9 @@ def usable_feedback(raw, scenario_id, answer, passages, metrics=None, language: 
     except ValueError:
         payload = {}
         prose = feedback_text(text, 1200) if not text.startswith(("{", "[")) else ""
+
+    if excerpts:
+        resolve_evidence(payload, excerpts, metrics)
 
     def checked_quote(value, limit):
         quote = verified_quote(value, answer, limit)
@@ -142,6 +185,56 @@ def usable_feedback(raw, scenario_id, answer, passages, metrics=None, language: 
     )
 
 
+def validate_output(raw, scenario_id, answer, passages, excerpts, metrics):
+    if excerpts:
+        selection = resolve_evidence(as_object(json.loads(raw)), excerpts, metrics)
+        assessment = Assessment.model_validate(selection)
+    else:
+        assessment = Assessment.model_validate_json(raw)
+    return assessment.verify(scenario_id, answer, passages, exact_evidence=bool(excerpts))
+
+
+def indexed_assessment_schema(excerpts):
+    schema = Assessment.model_json_schema()
+    reference = {"type": "integer", "enum": list(excerpts)}
+    criterion = schema["$defs"]["Criterion"]
+    schema["$defs"]["Criterion"] = {
+        "anyOf": [
+            {**criterion, "properties": {
+                **criterion["properties"], "level": {"type": "integer", "enum": [0]},
+                "evidence": {"anyOf": [reference, {"type": "null"}]},
+            }},
+            {**criterion, "properties": {
+                **criterion["properties"], "level": {"type": "integer", "enum": [1, 2, 3, 4]},
+                "evidence": reference,
+            }},
+        ],
+    }
+    schema["$defs"]["CriticalError"]["properties"]["evidence"] = reference
+    return schema
+
+
+def rejected_assessment(error, scenario_id, answer, passages, excerpts):
+    raw = failed_generation(error)
+    if raw is None:
+        return None
+    diagnostics = {}
+    try:
+        validate_output(raw, scenario_id, answer, passages, excerpts, diagnostics)
+    except ValidationError as invalid:
+        kinds = {item["type"] for item in invalid.errors(include_input=False)}
+        if diagnostics.get("assessment_unverified_quote"):
+            kinds.add("invalid_evidence_reference")
+        return sorted(kinds)
+    except AssessmentEvidenceError:
+        return ["invalid_evidence"]
+    except json.JSONDecodeError:
+        return ["invalid_json"]
+    except ValueError:
+        return ["review_mismatch"]
+    return ["passes_local_validation"]
+
+
 async def assess_answer(scenario_id, document, answer, metrics, *, passages=(), language: Language = "en"):
     payload = {
         "scenario_id": scenario_id, "rubric_version": RUBRIC_VERSION, "scenario": document,
@@ -152,15 +245,32 @@ async def assess_answer(scenario_id, document, answer, metrics, *, passages=(), 
     metrics["llm_model"] = GROQ_GRADER_MODEL
     metrics["llm_request_ms"] = round((perf_counter() - started) * 1000, 1)
     options = {"reasoning_effort": "low"} if GROQ_GRADER_MODEL.startswith("openai/gpt-oss-") else {}
-    async with timeout(20):
-        response = await get_async_llm_client().chat.completions.create(
-            model=GROQ_GRADER_MODEL,
-            messages=[
-                {"role": "system", "content": f"{ASSESSMENT_INSTRUCTION}{prose_language(language)}\n{ASSESSMENT_SCHEMA}"},
-                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-            ],
-            temperature=0, max_completion_tokens=2400, **options,
-        )
+    excerpts = {}
+    if GROQ_GRADER_MODEL in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+        excerpts = dict(enumerate(transcript_excerpts(answer, SHORT_TEXT_LIMIT), start=1))
+    if excerpts:
+        options["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "guided_assessment", "strict": True, "schema": indexed_assessment_schema(excerpts)},
+        }
+        payload["evidence_options"] = excerpts
+        evidence_instruction = SELECTION_INSTRUCTION
+    else:
+        evidence_instruction = f"{QUOTE_INSTRUCTION}\n{ASSESSMENT_SCHEMA}"
+    try:
+        async with timeout(20):
+            response = await get_async_llm_client().chat.completions.create(
+                model=GROQ_GRADER_MODEL,
+                messages=[
+                    {"role": "system", "content": f"{ASSESSMENT_INSTRUCTION}{prose_language(language)}\n{evidence_instruction}"},
+                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                ],
+                temperature=0, max_completion_tokens=2400, **options,
+            )
+    except BadRequestError as error:
+        if (issues := rejected_assessment(error, scenario_id, answer, passages, excerpts)) is not None:
+            metrics["assessment_provider_issues"] = issues
+        raise
     metrics["llm_model"] = getattr(response, "model", None) or GROQ_GRADER_MODEL
     if response.usage:
         record_usage(response.usage, metrics)
@@ -169,10 +279,17 @@ async def assess_answer(scenario_id, document, answer, metrics, *, passages=(), 
     try:
         if choice is None or choice.finish_reason != "stop":
             raise ValueError("The grader did not finish")
-        assessment = Assessment.model_validate_json(raw).verify(scenario_id, answer, passages)
-    except ValueError:
+        assessment = validate_output(raw, scenario_id, answer, passages, excerpts, metrics)
+    except ValueError as error:
         metrics["assessment_invalid"] = True
-        assessment = usable_feedback(raw, scenario_id, answer, passages, metrics, language)
+        if isinstance(error, ValidationError):
+            metrics["assessment_validation_issues"] = sorted({item["type"] for item in error.errors(include_input=False)})
+        if (isinstance(error, AssessmentEvidenceError) or metrics.get("assessment_unverified_quote") or
+                isinstance(error, ValidationError) and any(item["type"] == "missing_evidence" for item in error.errors())):
+            metrics["assessment_validation_failure"] = "evidence"
+        else:
+            metrics["assessment_validation_failure"] = "structure"
+        assessment = usable_feedback(raw, scenario_id, answer, passages, metrics, language, excerpts=excerpts)
     else:
         assessment = PracticeFeedback(**assessment.model_dump(), assessment_verified=True)
     metrics["llm_usable_ms"] = round((perf_counter() - started) * 1000, 1)

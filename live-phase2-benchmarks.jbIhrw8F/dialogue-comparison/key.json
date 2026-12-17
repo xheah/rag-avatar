@@ -1,0 +1,26 @@
+{
+  "D01": {
+    "A": "constrained",
+    "B": "scripted"
+  },
+  "D02": {
+    "A": "constrained",
+    "B": "scripted"
+  },
+  "D03": {
+    "A": "constrained",
+    "B": "scripted"
+  },
+  "D04": {
+    "A": "scripted",
+    "B": "constrained"
+  },
+  "D05": {
+    "A": "scripted",
+    "B": "constrained"
+  },
+  "D06": {
+    "A": "scripted",
+    "B": "constrained"
+  }
+}

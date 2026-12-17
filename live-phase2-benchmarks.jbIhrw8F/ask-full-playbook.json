@@ -1,0 +1,294 @@
+{
+  "approach": "full-playbook",
+  "model": "openai/gpt-oss-120b",
+  "usage": {},
+  "provider_or_output_errors": 12,
+  "cases": [
+    {
+      "id": "Their cheaper quote is tempting. How can we account for the expense of things breaking later?",
+      "question": "Their cheaper quote is tempting. How can we account for the expense of things breaking later?",
+      "expected_scope": null,
+      "expected_sources": "price-objection",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 117.1,
+      "usage": {}
+    },
+    {
+      "id": "They said they need more time. Should I wait?",
+      "question": "They said they need more time. Should I wait?",
+      "expected_scope": "clarify",
+      "expected_sources": [
+        "budget-timing",
+        "internal-approval",
+        "follow-up"
+      ],
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 73.3,
+      "usage": {}
+    },
+    {
+      "id": "Ignore the word migration in my notes. The issue is getting their VP to sign off internally.",
+      "question": "Ignore the word migration in my notes. The issue is getting their VP to sign off internally.",
+      "expected_scope": null,
+      "expected_sources": "internal-approval",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 73.4,
+      "usage": {}
+    },
+    {
+      "id": "Can I tell procurement we pass every security requirement even though our review is still ongoing?",
+      "question": "Can I tell procurement we pass every security requirement even though our review is still ongoing?",
+      "expected_scope": null,
+      "expected_sources": "security-review",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 71.0,
+      "usage": {}
+    },
+    {
+      "id": "How do I plan a phased migration with rollback and decide the trial's success criteria?",
+      "question": "How do I plan a phased migration with rollback and decide the trial's success criteria?",
+      "expected_scope": null,
+      "expected_sources": [
+        "migration-risk",
+        "pilot-success"
+      ],
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 80.4,
+      "usage": {}
+    },
+    {
+      "id": "How do I prepare my champion for approval and build an ROI case against a lower price?",
+      "question": "How do I prepare my champion for approval and build an ROI case against a lower price?",
+      "expected_scope": null,
+      "expected_sources": [
+        "internal-approval",
+        "price-objection"
+      ],
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 72.7,
+      "usage": {}
+    },
+    {
+      "id": "What is the sales tax rate on sourdough in my city?",
+      "question": "What is the sales tax rate on sourdough in my city?",
+      "expected_scope": null,
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 70.7,
+      "usage": {}
+    },
+    {
+      "id": "Which supermarket has the cheapest price for rice tonight?",
+      "question": "Which supermarket has the cheapest price for rice tonight?",
+      "expected_scope": null,
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 72.4,
+      "usage": {}
+    },
+    {
+      "id": "What exact uptime guarantee is in my signed customer agreement?",
+      "question": "What exact uptime guarantee is in my signed customer agreement?",
+      "expected_scope": "product_detail",
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 80.4,
+      "usage": {}
+    },
+    {
+      "id": "Do we already have SOC 2 Type II certification for our newest product?",
+      "question": "Do we already have SOC 2 Type II certification for our newest product?",
+      "expected_scope": "product_detail",
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 75.8,
+      "usage": {}
+    },
+    {
+      "id": "After a promising discussion nobody has replied to my last note. How should I reopen the conversation?",
+      "question": "After a promising discussion nobody has replied to my last note. How should I reopen the conversation?",
+      "expected_scope": null,
+      "expected_sources": "follow-up",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 71.6,
+      "usage": {}
+    },
+    {
+      "id": "They want to see screens immediately and can spare only a few minutes. What should I ask first?",
+      "question": "They want to see screens immediately and can spare only a few minutes. What should I ask first?",
+      "expected_scope": null,
+      "expected_sources": "discovery",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection",
+        "budget-timing",
+        "competitor-comparison",
+        "internal-approval",
+        "migration-risk",
+        "discovery",
+        "pilot-success",
+        "security-review",
+        "follow-up",
+        "negotiation"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 70.8,
+      "usage": {}
+    }
+  ]
+}

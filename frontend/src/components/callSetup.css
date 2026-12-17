@@ -1,0 +1,57 @@
+.call-setup-dialog {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  padding: 0;
+  inline-size: min(25rem, 42vw);
+  max-inline-size: none;
+  block-size: 100%;
+  max-block-size: none;
+  border: 0;
+  border-inline-start: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.call-setup-dialog::backdrop { background-color: #10120f20; }
+.call-setup-content { display: grid; align-content: start; gap: var(--space-5); }
+.call-setup-content > * + * { margin-block-start: 0; }
+.call-setup-group { display: grid; gap: var(--space-2); }
+.call-setup-group + .call-setup-group {
+  border-block-start: 1px solid var(--rule);
+  padding-block-start: var(--space-4);
+}
+.call-setup-group h3 { display: flex; align-items: center; gap: var(--space-2); font-size: 0.94rem; }
+.call-setup-group h3 svg { color: var(--accent); }
+.call-setup-meter { inline-size: 100%; block-size: 0.75rem; accent-color: var(--accent); }
+.call-setup-result {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--rail);
+  overflow-wrap: anywhere;
+}
+.call-setup-result__heard { margin-block-start: var(--space-1); }
+
+@media (max-width: 56rem) and (orientation: landscape) {
+  .training-workspace:has(.call-setup-dialog[open]) .avatar-stage .portrait { translate: -6vw 0; }
+}
+
+@media (max-width: 44rem) and (orientation: portrait) {
+  .call-setup-dialog {
+    inset: auto 0 0;
+    inline-size: 100%;
+    block-size: min(47dvh, 24rem);
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--rule);
+    border-start-start-radius: 0.875rem;
+    border-start-end-radius: 0.875rem;
+  }
+  .training-workspace:has(.call-setup-dialog[open]) .stage-media { inset-block-end: min(47dvh, 24rem); }
+  .training-workspace:has(.call-setup-dialog[open]) .avatar-stage .portrait {
+    block-size: 100%;
+    inline-size: auto;
+    max-inline-size: 100%;
+  }
+  .training-workspace:has(.call-setup-dialog[open]) .avatar-stage[data-mode='video'] .portrait { inline-size: 100%; }
+  .training-workspace:has(.call-setup-dialog[open]) .avatar-stage .avatar-frame__video { object-fit: contain; mask-image: none; }
+}

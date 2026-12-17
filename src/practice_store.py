@@ -212,6 +212,8 @@ def restore(session_id):
         if not session:
             return None, []
         progress = read_progress(connection, session_id, session[0])
+        if not progress:
+            return None, []
         rows = connection.execute(
             """SELECT record FROM practice_attempts WHERE session_id=?
                ORDER BY (round_id=?) DESC, graded_at DESC LIMIT 100""",

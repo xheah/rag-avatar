@@ -3,16 +3,22 @@ import { AudioLines, List, ScrollText } from 'lucide-react';
 import officeBackdrop from './assets/sales-office.webp';
 import { PhotorealisticAvatar } from './components/CartoonAvatar';
 import { CallStage } from './components/CallStage';
+import CallSetup from './components/CallSetup';
 import { ConversationDrawer } from './components/ConversationDrawer';
+import { CAPTION_PREFERENCES_KEY, readCaptionPreferences } from './components/captionSettings';
 import { AdaptiveActions, AdaptiveContext } from './components/AdaptiveRoleplay';
 import { appendPhonemeCues, audioTimeAt, captionAt, createSpeechChunk, joinSpeechParts, mouthAtTime, SPEECH_PREROLL_SECONDS } from './components/nathanSpeech';
 import { createSimliPcm, simliLeadIn, watchSimliOnset } from './components/simliAudio';
 import { readSimliStage } from './components/simliStage';
 import { useVideoAvatar } from './hooks/useVideoAvatar';
+import { useCallSetupPlayback } from './hooks/useCallSetupPlayback';
+import { useTranscriptBookmarks } from './hooks/useTranscriptBookmarks';
 import { newId, usePracticeSession } from './hooks/usePracticeSession';
 import { adaptiveTerminationLabel, useAdaptiveRoleplay } from './hooks/useAdaptiveRoleplay';
 import { sendTelemetry, watchOutput } from './telemetry';
 import { readTutorEvents } from './tutorEvents';
+import { UiLanguageProvider, useUiLanguage } from './uiLanguage.jsx';
+import { connectVoicePeer, loadVoiceConfiguration } from './voiceConnection';
 import { applyTheme, otherTheme, readTheme, themeAction } from '../../src/static/theme';
 
 const CHAT_IDLE_TIMEOUT_MS = 25000;
@@ -20,6 +26,7 @@ const AUDIO_SAMPLE_RATE = 44100;
 const SOUND_KEY = 'sales-tutor-spoken-replies';
 const CAPTIONS_KEY = 'sales-tutor-captions';
 const LANGUAGE_KEY = 'sales-tutor-language';
+const MIC_MODE_KEY = 'sales-tutor-mic-mode';
 
 function reportTurn(turn) {
   const end = performance.now() - turn.startedAt;
@@ -49,26 +56,11 @@ function audioSamples(bytes, encoding) {
   return new Float32Array(bytes.buffer);
 }
 
-function waitForIce(peer, signal) {
-  if (!peer.iceGatheringState || peer.iceGatheringState === 'complete' || signal.aborted) return Promise.resolve();
-  return new Promise(resolve => {
-    const finish = () => {
-      clearTimeout(timeout);
-      signal.removeEventListener('abort', finish);
-      peer.removeEventListener('icegatheringstatechange', changed);
-      resolve();
-    };
-    const changed = () => { if (peer.iceGatheringState === 'complete') finish(); };
-    const timeout = setTimeout(finish, 2200);
-    peer.addEventListener('icegatheringstatechange', changed);
-    signal.addEventListener('abort', finish, { once: true });
-  });
-}
-
 const STATUS = {
   idle: 'Ready',
   connecting: 'Connecting microphone',
   listening: 'Listening',
+  armed: 'Hold to talk',
   transcribing: 'Transcribing',
   preparing: 'Preparing reply',
   speaking: 'Nathan speaking',
@@ -84,6 +76,7 @@ const MANDARIN_STATUS = {
   idle: '已就绪',
   connecting: '正在连接麦克风',
   listening: '正在聆听',
+  armed: '按住说话',
   transcribing: '正在转写',
   preparing: '正在准备回答',
   speaking: 'Nathan 正在说话',
@@ -94,6 +87,34 @@ const MANDARIN_STATUS = {
   ended: '练习已结束',
   error: '连接异常',
   video: '正在连接视频',
+};
+
+const MANDARIN_NOTICE = {
+  'Reply canceled.': '已取消回复。',
+  'Keep each role-play reply within 1,500 characters.': '每条角色扮演回复最多可输入 1,500 个字符。',
+  'Your session has expired. Refresh Sales Tutor to start a secure session.': '会话已过期。请刷新 Sales Tutor 以开启新会话。',
+  'The tutor is unavailable. Please try again.': '导师暂时无法使用，请重试。',
+  'The tutor couldn’t reply. Please try again.': '导师未能回复，请重试。',
+  'The reply was interrupted. Please try again.': '回复已中断，请重试。',
+  'The tutor returned an empty reply. Please try again.': '导师返回的回复为空，请重试。',
+  'Speech stopped. The full reply is in the chat.': '语音播放已停止，可在对话记录中查看完整回复。',
+  'Audio unavailable for this reply.': '这条回复暂时无法播放语音。',
+  'The tutor took too long to reply. Please try again.': '导师回复超时，请重试。',
+  'Couldn’t connect to Nathan. You can retry the same reply.': '无法连接 Nathan，你可以重试发送这条回复。',
+  'Voice connection unavailable. Try turning the microphone on again.': '语音连接暂时不可用，请重新开启麦克风。',
+  'Automatic interruption is unavailable. Use Stop reply while Nathan speaks.': '自动打断暂时不可用。Nathan 说话时，可选择“停止回复”。',
+  'Microphone access was denied. You can still type a reply.': '麦克风权限已被拒绝，你仍可以输入文字回复。',
+  'Microphone capture is unavailable. You can still type a reply.': '无法通过麦克风录音，你仍可以输入文字回复。',
+  'No speech was transcribed. Hold to talk and try again.': '未转写出语音，请按住说话后重试。',
+  'Chat history cleared.': '已清除对话记录。',
+  'Chat couldn’t be cleared. Please try again.': '无法清除对话记录，请重试。',
+  'Practice storage is busy. Try the same action again shortly.': '练习存储服务正忙，请稍后重试此操作。',
+  'The tutor is busy. Try again in a moment.': '导师正忙，请稍后重试。',
+  'The tutor took too long. Try sending your reply again.': '导师回复超时，请重试发送。',
+  'That reply no longer matches this turn. Send it as a new reply.': '这条回复与当前轮次不符，请重新发送一条回复。',
+  'This role-play has moved on. Review the current turn before replying.': '角色扮演已进入下一轮，请查看当前轮次再回复。',
+  'Nathan couldn’t complete the coaching review. Your conversation is saved. Try Get coaching again.': 'Nathan 未能完成回顾。对话已保存，请再次选择“获取指导”。',
+  'The tutor service is temporarily unavailable. Try again shortly.': '导师服务暂时不可用，请稍后重试。',
 };
 
 function closeVoiceConnection(connection) {
@@ -132,6 +153,7 @@ function stopReplyAudio(turn) {
 }
 
 function App() {
+  const { t, uiLanguage } = useUiLanguage();
   const [messages, setMessages] = useState([]);
   const [theme, setTheme] = useState(readTheme);
   const [inputValue, setInputValue] = useState('');
@@ -146,11 +168,14 @@ function App() {
   const [asking, setAsking] = useState(false);
   const [adaptiveMode, setAdaptiveMode] = useState(false);
   const [drawer, setDrawer] = useState(null);
+  const [callSetupOpen, setCallSetupOpen] = useState(false);
   const [transcriptTurn, setTranscriptTurn] = useState(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [line, setLine] = useState(null);
   const [announcement, setAnnouncement] = useState('');
   const [captions, setCaptions] = useState(() => localStorage.getItem(CAPTIONS_KEY) !== 'off');
+  const [captionPreferences, setCaptionPreferences] = useState(readCaptionPreferences);
+  const [micMode, setMicMode] = useState(() => localStorage.getItem(MIC_MODE_KEY) === 'push' ? 'push' : 'hands-free');
   const [spokenReplies, setSpokenReplies] = useState(() => localStorage.getItem(SOUND_KEY) !== 'off');
   const [language, setLanguage] = useState(() => localStorage.getItem(LANGUAGE_KEY) === 'zh' ? 'zh' : 'en');
   const [videoStage, setVideoStage] = useState(null);
@@ -158,13 +183,16 @@ function App() {
   const clearPending = useRef(false);
   const { sessionId, storedAttempts, savedQuiz, restoreVersion, practiceState, restorePractice, rememberSession, forgetSession } =
     usePracticeSession({ activeReply, clearPending, setQuiz, setLine, language });
+  const { bookmarks, toggleBookmark, clearBookmarks } = useTranscriptBookmarks(sessionId);
   const { scenarios: adaptiveScenarios, conversation, current: adaptiveCurrent, applyConversation, restoreAdaptive,
     invalidateAdaptiveRestore } = useAdaptiveRoleplay({ sessionId, activeReply, clearPending, language });
   const reportEvent = useCallback((event, provider, details) => {
     sendTelemetry(sessionId, { event, provider, ...details });
   }, [sessionId]);
   const { current: videoAvatar, video, audio, mode, notice, toggle: toggleAvatar, needsPlay, playVideo,
-    profiles, profileId, selectProfile, loadProfiles } = useVideoAvatar(reportEvent);
+    profiles, profileId, selectProfile, loadProfiles, setAvatar } = useVideoAvatar(reportEvent);
+  const callSetupPlayback = useCallSetupPlayback({ language, sessionId, videoAvatar });
+  const sampleSetupSpeech = callSetupPlayback.sampleSpeech;
 
   const audioContextRef = useRef(null);
   const voiceRef = useRef(null);
@@ -195,7 +223,7 @@ function App() {
   const status = replyState !== 'idle' ? replyState : mode === 'connecting' ? 'video'
     : speechActive ? 'detected'
     : voiceActive ? voiceState : voiceError || chatFeedback?.error ? 'error' : idleStatus;
-  const zh = language === 'zh';
+  const zh = uiLanguage === 'zh';
   let statusLabel = (zh ? MANDARIN_STATUS : STATUS)[status];
   if (adaptiveMode) {
     if (replyState === 'speaking') {
@@ -204,7 +232,7 @@ function App() {
     } else if (replyState === 'evaluating') statusLabel = zh ? '正在回顾对话' : 'Reviewing conversation';
     else if (replyState === 'idle' && conversation?.termination) {
       statusLabel = conversation.assessment ? (zh ? '指导反馈已就绪' : 'Coaching ready')
-        : adaptiveTerminationLabel(conversation.termination, language);
+        : adaptiveTerminationLabel(conversation.termination, uiLanguage);
     } else if (status === 'idle') statusLabel = conversation ? (zh ? '轮到你了' : 'Your turn') : (zh ? '选择场景' : 'Choose a scenario');
   } else if (!asking && practicing) {
     if (status === 'speaking') statusLabel = quiz.phase === 'feedback'
@@ -215,10 +243,11 @@ function App() {
   useEffect(() => { applyTheme(theme); }, [theme]);
 
   useEffect(() => {
-    if (!line || line.speaker !== 'You') return;
-    const timer = setTimeout(() => setLine(current => current === line ? null : current), 4500);
+    if (!line || (!line.held && line.speaker !== 'You')) return;
+    const duration = line.held ? captionPreferences.hold : 4500;
+    const timer = setTimeout(() => setLine(current => current === line ? null : current), duration);
     return () => clearTimeout(timer);
-  }, [line]);
+  }, [line, captionPreferences.hold]);
 
   const toggleTheme = () => {
     const next = otherTheme(theme);
@@ -261,6 +290,8 @@ function App() {
       const delay = turn.input === 'control' ? 0 : 700 - (performance.now() - turn.startedAt);
       if (delay > 0) captionHandoff.current = setTimeout(() => setLine(fallback), delay);
       else setLine(fallback);
+    } else if (turn.streamFinished && !turn.canceled && turn.lastCaption) {
+      setLine({ speaker: 'Nathan', text: turn.lastCaption, language: turn.language, held: true });
     }
     if (!turn.waitForCessation) reportTurn(turn);
   }, []);
@@ -283,17 +314,21 @@ function App() {
   }, [finishReply]);
 
   const sampleSpeech = useCallback(displayTime => {
+    const setupSpeech = sampleSetupSpeech(displayTime);
+    if (setupSpeech) return setupSpeech;
     const turn = activeReply.current;
     if (turn?.audio?.state !== 'running') return null;
     return mouthAtTime(turn.audioChunks, turn.visemes, audioTimeAt(turn.audio, displayTime));
-  }, []);
+  }, [sampleSetupSpeech]);
 
   const clearUserCaption = useCallback(() => setLine(current => current?.speaker === 'You' ? null : current), []);
 
   const readCaption = useCallback(() => {
     const turn = activeReply.current;
     if (turn?.audio?.state !== 'running') return '';
-    return captionAt(turn.audioChunks, turn.captionWords, audioTimeAt(turn.audio, performance.now()), turn.language);
+    const text = captionAt(turn.audioChunks, turn.captionWords, audioTimeAt(turn.audio, performance.now()), turn.language);
+    if (text) turn.lastCaption = text;
+    return text;
   }, []);
 
   const cancelReply = useCallback(({ quiet = false } = {}) => {
@@ -435,8 +470,8 @@ function App() {
     if (!adaptive) {
       if (options.id) updateReply(turn, { content: '', explanation: null, assessment: null });
       else setMessages(previous => [...previous,
-        { role: 'user', key: `user-${id}`, content: text },
-        { role: 'avatar', key: `tutor-${id}`, turnId: id, content: '' },
+        { role: 'user', key: `user-${id}`, transcriptId: `${clientId}:user`, language: turnLanguage, content: text },
+        { role: 'avatar', key: `tutor-${id}`, transcriptId: `${clientId}:avatar`, language: turnLanguage, turnId: id, content: '' },
       ]);
     }
 
@@ -458,6 +493,11 @@ function App() {
           }),
         signal: turn.controller.signal,
       });
+      if (response.status === 401) {
+        const error = new Error('Your session has expired. Refresh Sales Tutor to start a secure session.');
+        error.tutorCode = 'session_expired';
+        throw error;
+      }
       if (!response.ok || !response.body) throw new Error('The tutor is unavailable. Please try again.');
       if (activeReply.current !== turn) return;
 
@@ -596,7 +636,7 @@ function App() {
         message: turn.controller.signal.aborted
           ? 'The tutor took too long to reply. Please try again.'
           : error instanceof TypeError ? 'Couldn’t connect to Nathan. You can retry the same reply.' : error.message,
-        retry: ['practice_conflict', 'adaptive_conflict'].includes(error.tutorCode) ? null
+        retry: ['practice_conflict', 'adaptive_conflict', 'session_expired'].includes(error.tutorCode) ? null
           : { text, action, adaptive, id, clientId, expectedPractice, input: options.input, language: turnLanguage },
       });
       if (!error.tutorCode) reportEvent('transport_failure', 'browser', { fallback: 'text' });
@@ -633,6 +673,58 @@ function App() {
     setVoiceError(error);
   }, []);
 
+  useEffect(() => {
+    if (micMode !== 'push') return;
+    const disarm = () => { if (voiceRef.current) stopVoiceMode(); };
+    const onVisibility = () => { if (document.hidden) disarm(); };
+    const onBlur = () => { if (voiceRef.current?.pushReady) disarm(); };
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', disarm);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', disarm);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [micMode, stopVoiceMode]);
+
+  const beginPushToTalk = () => {
+    const connection = voiceRef.current;
+    if (!connection?.pushReady || connection.pushTurn || clearPending.current || (adaptiveMode && (!conversation || conversation.termination))) return;
+    connection.pushTurn = { onsetAt: performance.now(), final: '', preview: '' };
+    if (spokenRef.current) prepareAudio();
+    cancelReply({ quiet: true });
+    setVoiceError('');
+    connection.tracks.forEach(track => { track.enabled = true; });
+    setSpeechActive(true);
+    setVoiceState('transcribing');
+  };
+
+  const releasePushToTalk = (submit = true) => {
+    const connection = voiceRef.current;
+    const turn = connection?.pushTurn;
+    if (!turn || turn.releasedAt !== undefined) return;
+    turn.releasedAt = performance.now();
+    connection.tracks.forEach(track => { track.enabled = false; });
+    setSpeechActive(false);
+    if (!submit) setTranscript('');
+    // The muted track gives the recognizer a silence boundary while its last results arrive.
+    connection.finalTimer = setTimeout(() => {
+      if (voiceRef.current !== connection) return;
+      connection.pushTurn = null;
+      setTranscript('');
+      setVoiceState('armed');
+      if (!submit || clearPending.current) return;
+      if (turn.preview) {
+        void sendReply(turn.preview, { input: 'voice', language: connection.locale, voiceTiming: {
+          speechOnset: turn.onsetAt, speechEnd: turn.releasedAt, transcriptFinal: Math.max(turn.releasedAt, turn.updatedAt),
+          endOfTurn: performance.now(),
+        } });
+      } else setVoiceError('No speech was transcribed. Hold to talk and try again.');
+    }, connection.pushDrainMs);
+    turn.discard = !submit;
+  };
+
   const toggleVoiceMode = async (locale = language) => {
     if (voiceRef.current) {
       stopVoiceMode();
@@ -642,7 +734,8 @@ function App() {
     if (spokenRef.current) prepareAudio();
     setVoiceError('');
     setVoiceState('connecting');
-    const connection = { controller: new AbortController(), transcript: '' };
+    const push = micMode === 'push';
+    const connection = { controller: new AbortController(), transcript: '', push, locale };
     voiceRef.current = connection;
     const isCurrent = () => voiceRef.current === connection;
     const connectionError = () => {
@@ -653,9 +746,9 @@ function App() {
     };
 
     try {
-      const config = await fetch('/api/voice_config', { signal: connection.controller.signal })
-        .then(response => response.ok ? response.json() : {}).catch(() => ({}));
+      const config = await loadVoiceConfiguration(connection.controller.signal);
       if (!isCurrent()) return;
+      connection.pushDrainMs = Math.min(6500, Math.max(0, config.endpointingMs ?? 500) + 900);
       const pc = new RTCPeerConnection({ iceServers: config.iceServers ?? [] });
       connection.pc = pc;
       pc.onconnectionstatechange = () => {
@@ -666,7 +759,8 @@ function App() {
       channel.onopen = () => {
         if (!isCurrent()) return;
         clearTimeout(connection.timeout);
-        setVoiceState('listening');
+        connection.pushReady = push;
+        setVoiceState(push ? 'armed' : 'listening');
       };
       const submitWhenQuiet = () => {
         clearTimeout(connection.finalTimer);
@@ -703,6 +797,16 @@ function App() {
         }
         if (result.type !== 'Results') return;
         const text = result.channel?.alternatives?.[0]?.transcript?.trim();
+        if (push) {
+          const turn = connection.pushTurn;
+          if (turn && !turn.discard && text) {
+            turn.preview = joinSpeechParts([turn.final, text], locale);
+            turn.updatedAt = performance.now();
+            if (result.is_final || result.speech_final) turn.final = turn.preview;
+            setTranscript(turn.preview);
+          }
+          return;
+        }
         if (text) {
           clearTimeout(connection.finalTimer);
           connection.transcriptFinal = undefined;
@@ -727,23 +831,13 @@ function App() {
         return;
       }
       connection.stream = stream;
-      stream.getTracks().forEach(track => pc.addTrack(track, stream));
+      connection.tracks = stream.getTracks();
+      connection.tracks.forEach(track => {
+        if (push) track.enabled = false;
+        pc.addTrack(track, stream);
+      });
       connection.timeout = setTimeout(connectionError, 15000);
 
-      const connect = async () => {
-        await pc.setLocalDescription(await pc.createOffer());
-        await waitForIce(pc, connection.controller.signal);
-        if (!isCurrent()) return;
-        const response = await fetch('/api/offer', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, session_id: sessionId, language: locale }),
-          signal: connection.controller.signal,
-        });
-        if (!response.ok) throw new Error('Voice connection failed');
-        const answer = await response.json();
-        if (isCurrent()) await pc.setRemoteDescription(new RTCSessionDescription(answer));
-      };
       const startInterruptionDetector = async () => {
         const { MicVAD } = await import('@ricky0123/vad-web');
         if (!isCurrent()) return;
@@ -803,7 +897,12 @@ function App() {
         connection.vad = vad;
         await vad.start();
       };
-      await Promise.all([connect(), startInterruptionDetector().catch(() => {
+      const transport = connectVoicePeer(pc, { sessionId, language: locale, signal: connection.controller.signal });
+      if (push) {
+        await transport;
+        return;
+      }
+      await Promise.all([transport, startInterruptionDetector().catch(() => {
         if (isCurrent()) {
           reportEvent('voice_failure', 'vad', { fallback: 'manual_stop' });
           setVoiceError('Automatic interruption is unavailable. Use Stop reply while Nathan speaks.');
@@ -826,7 +925,7 @@ function App() {
     if (!log || drawer !== 'transcript') return;
     if (openAtLatestReply.current) {
       openAtLatestReply.current = false;
-      const replies = log.querySelectorAll(adaptiveMode ? 'article[aria-label^="Nathan ·"]' : 'article[aria-label="Tutor"]');
+      const replies = log.querySelectorAll('article[data-message-role="avatar"]');
       const reply = replies[replies.length - 1];
       if (reply) log.scrollTop += reply.getBoundingClientRect().top - log.getBoundingClientRect().top;
     } else if (followChat.current) log.scrollTop = log.scrollHeight;
@@ -869,7 +968,8 @@ function App() {
     clearTimeout(captionHandoff.current);
     setLine(null);
     setDrawer(null);
-    if (voiceRef.current) {
+    if (voiceRef.current?.push) stopVoiceMode();
+    else if (voiceRef.current) {
       clearTimeout(voiceRef.current.finalTimer);
       Object.assign(voiceRef.current, { transcript: '', transcriptFinal: undefined, interim: '' });
     }
@@ -884,6 +984,7 @@ function App() {
       });
       if (!response.ok) throw new Error('Clear failed');
       setMessages([]);
+      clearBookmarks();
       forgetSession();
       applyConversation(null);
       setInputValue('');
@@ -901,8 +1002,7 @@ function App() {
     }
   };
 
-  const toggleSpokenReplies = () => {
-    const next = !spokenRef.current;
+  const changeSpokenReplies = next => {
     spokenRef.current = next;
     setSpokenReplies(next);
     localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
@@ -932,12 +1032,14 @@ function App() {
   };
   const selectMode = next => {
     if (activeReply.current || clearPending.current) return;
+    const currentMode = adaptiveModeRef.current ? 'adaptive' : askRef.current ? 'ask' : 'practice';
+    if (next === currentMode) return;
     const selectingAdaptive = next === 'adaptive';
-    if (selectingAdaptive !== adaptiveModeRef.current) {
-      stopVoiceMode();
-      setChatFeedback(null);
-      setKeyboardOpen(false);
-    }
+    stopVoiceMode();
+    setChatFeedback(null);
+    setAnnouncement('');
+    setKeyboardOpen(false);
+    setInputValue('');
     adaptiveModeRef.current = selectingAdaptive;
     setAdaptiveMode(selectingAdaptive);
     askRef.current = next === 'ask';
@@ -958,10 +1060,19 @@ function App() {
       expected_revision: operation === 'start' ? 0 : current.revision, ...selection,
     } });
   };
-  const toggleCaptions = () => {
-    const next = !captions;
+  const changeCaptions = next => {
     setCaptions(next);
     localStorage.setItem(CAPTIONS_KEY, next ? 'on' : 'off');
+  };
+  const changeMicMode = next => {
+    if (next === micMode) return;
+    stopVoiceMode();
+    setMicMode(next);
+    localStorage.setItem(MIC_MODE_KEY, next);
+  };
+  const changeCaptionPreferences = next => {
+    setCaptionPreferences(next);
+    localStorage.setItem(CAPTION_PREFERENCES_KEY, JSON.stringify(next));
   };
   const changeLanguage = next => {
     if (next === language) return;
@@ -973,10 +1084,24 @@ function App() {
     if (reopenMic) void toggleVoiceMode(next);
   };
   const isBusy = clearing || replyState !== 'idle';
+  const applyPreset = preset => {
+    if (activeReply.current || clearPending.current) return;
+    changeSpokenReplies(preset.spokenReplies);
+    changeCaptions(preset.captions);
+    changeLanguage(preset.language);
+    setAvatar(preset.avatar, preset.profileId);
+    setDrawer(null);
+  };
   const adaptiveActive = Boolean(conversation && !conversation.termination);
   const reviewingAttempt = !adaptiveMode && !asking && quiz?.phase === 'feedback';
-  const pendingReview = adaptiveMode && conversation?.termination && !conversation.assessment && !isBusy
+  const pendingReview = adaptiveMode && conversation?.termination && !conversation.assessment && !isBusy && !callSetupOpen
     ? `${conversation.id}:${conversation.revision}` : null;
+
+  const openCallSetup = () => {
+    if (activeReply.current || clearPending.current) return;
+    stopVoiceMode();
+    setCallSetupOpen(true);
+  };
 
   useEffect(() => {
     if (!pendingReview || assessedRevision.current === pendingReview) return;
@@ -1023,17 +1148,17 @@ function App() {
           <AudioLines size={17} aria-hidden="true" />
           <h1>Sales Tutor</h1>
         </div>
-        <div className="mode-switch" role="group" aria-label="Training mode" data-adaptive={Boolean(adaptiveScenarios)}>
-          <button className="mode-option" type="button" title="Guided Practice · practise a single objection"
+        <div className="mode-switch" role="group" aria-label={t('Training mode', '训练模式')} data-adaptive={Boolean(adaptiveScenarios)}>
+          <button className="mode-option" type="button" title={t('Guided Practice · practise a single objection', '引导练习 · 练习回应一条客户异议')}
             aria-pressed={!asking && !adaptiveMode} disabled={isBusy} onClick={() => selectMode('practice')}>{zh ? '练习' : 'Practice'}</button>
-          {adaptiveScenarios && <button className="mode-option" type="button" aria-label="Adaptive Role-play (experimental)"
-            title="Experimental · practise a multi-turn sales conversation"
+          {adaptiveScenarios && <button className="mode-option" type="button" aria-label={t('Adaptive Role-play (experimental)', '自适应角色扮演（实验功能）')}
+            title={t('Experimental · practise a multi-turn sales conversation', '实验功能 · 练习多轮销售对话')}
             aria-pressed={adaptiveMode} disabled={isBusy} onClick={() => selectMode('adaptive')}>{zh ? '角色扮演' : 'Role-play'}</button>}
-          <button className="mode-option" type="button" title="Ask Nathan · get sales coaching from the playbook"
+          <button className="mode-option" type="button" title={t('Ask Nathan · get sales coaching from the playbook', '向 Nathan 提问 · 根据销售手册获取指导')}
             aria-pressed={asking} disabled={isBusy} onClick={() => selectMode('ask')}>{zh ? '向 Nathan 提问' : 'Ask Nathan'}</button>
         </div>
-        <button className="button transcript-control" type="button" aria-label="Open transcript"
-          aria-haspopup="dialog" title="Open transcript" onClick={() => openTranscript()}>
+        <button className="button transcript-control" type="button" aria-label={t('Open transcript', '打开对话记录')}
+          aria-haspopup="dialog" title={t('Open transcript', '打开对话记录')} onClick={() => openTranscript()}>
           <List size={18} aria-hidden="true" /><span>{zh ? '对话记录' : 'Transcript'}</span>
         </button>
       </header>
@@ -1043,10 +1168,15 @@ function App() {
           status={status} statusLabel={statusLabel}
           voiceActive={voiceActive} micReady={voiceActive && voiceState !== 'connecting'}
           micAvailable={typeof navigator.mediaDevices?.getUserMedia === 'function'}
-          speechActive={speechActive} voiceError={voiceError} onMic={() => void toggleVoiceMode()}
-          spokenReplies={spokenReplies} onSound={toggleSpokenReplies} captions={captions} onCaptions={toggleCaptions}
-          readCaption={readCaption} onSpokenCaption={clearUserCaption} transcript={transcript} line={line} onAvatar={() => void toggleAvatar()}
-          videoNotice={mode === 'connecting' ? notice || 'Connecting the video avatar…' : notice}
+          speechActive={speechActive} voiceError={t(voiceError, MANDARIN_NOTICE[voiceError])} onMic={() => void toggleVoiceMode()}
+          micMode={micMode} onMicMode={changeMicMode} pushReady={voiceState === 'armed' || speechActive}
+          onPushStart={beginPushToTalk} onPushRelease={releasePushToTalk}
+          spokenReplies={spokenReplies} onSound={() => changeSpokenReplies(!spokenRef.current)}
+          captions={captions} onCaptions={() => changeCaptions(!captions)}
+          readCaption={readCaption} onSpokenCaption={clearUserCaption} transcript={transcript}
+          line={line?.held && !captionPreferences.hold ? null : line} onAvatar={() => void toggleAvatar()}
+          captionPreferences={captionPreferences} onCaptionPreferences={() => setDrawer('captionPreferences')}
+          videoNotice={mode === 'connecting' ? notice || t('Connecting the video avatar…', '正在连接视频形象…') : notice}
           needsPlay={needsPlay} onPlay={() => void playVideo()} busy={isBusy} replyState={replyState}
           onStop={() => cancelReply()} practicing={adaptiveMode ? adaptiveActive : practicing && !asking} asking={asking}
           adaptive={adaptiveMode} canRespond={!adaptiveMode || adaptiveActive}
@@ -1055,17 +1185,20 @@ function App() {
           onResume={!adaptiveMode && !quiz && savedQuiz ? () => void restorePractice() : undefined} resumePhase={savedQuiz?.phase}
           keyboardOpen={keyboardOpen} keyboardControl={keyboardControl} onKeyboard={setKeyboardOpen}
           composer={{ composerInput, inputValue, onInput: setInputValue, onSubmit: submitText, maxLength: adaptiveMode ? 1500 : 4000 }}
-          themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={() => setDrawer('clear')}
+          themeLabel={themeAction(theme)} onTheme={toggleTheme} onClear={() => setDrawer('clear')} onCallSetup={openCallSetup}
+          onCallPresets={() => setDrawer('callPresets')}
           language={language} onLanguage={changeLanguage} profiles={profiles} profileId={profileId}
           onProfile={selectProfile} onLoadProfiles={loadProfiles}
           onTranscript={() => openTranscript(true)} announcement={announcement}
-          feedback={chatFeedback} onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
+          feedback={chatFeedback && { ...chatFeedback, message: t(chatFeedback.message,
+            MANDARIN_NOTICE[chatFeedback.message] ?? '导师未能回复，请重试。') }}
+          onRetry={() => void sendReply(chatFeedback.retry.text, chatFeedback.retry)}
           practiceActions={adaptiveMode ? (
-            <AdaptiveActions conversation={conversation} busy={isBusy} language={language} onAssess={() => runAdaptiveAction('assess')}
+            <AdaptiveActions conversation={conversation} busy={isBusy} onAssess={() => runAdaptiveAction('assess')}
               onReview={() => setDrawer('adaptiveReview')} onRetry={() => runAdaptiveAction('start', { retry_of: conversation.id })}
               onSetup={() => setDrawer('adaptiveSetup')} />
           ) : reviewingAttempt && (
-            <div className="practice-actions" role="group" aria-label="After your attempt">
+            <div className="practice-actions" role="group" aria-label={t('After your attempt', '答题后的操作')}>
               <button type="button" ref={retryObjectionControl} className="button button--primary" disabled={isBusy}
                 onClick={() => runPracticeAction('retry', 'Retry scenario')}>{zh ? '再试一次' : 'Retry objection'}</button>
               <button type="button" className="button" disabled={isBusy}
@@ -1083,7 +1216,7 @@ function App() {
               onSetup={() => setDrawer('adaptiveSetup')} />
           ) : !asking && <>
             {practicing && (
-              <div className="practice-progress" role="group" aria-label="Practice progress">
+              <div className="practice-progress" role="group" aria-label={t('Practice progress', '练习进度')}>
                 <p className="practice-progress__count" aria-live="polite" aria-atomic="true">
                   <strong>{zh ? `第 ${quiz.number} / ${quiz.total} 题` : `Scenario ${quiz.number} of ${quiz.total}`}</strong>{' '}
                   <span>{zh ? `第 ${quiz.attempt_number} 次尝试` : `Attempt ${quiz.attempt_number}`}</span>
@@ -1099,11 +1232,16 @@ function App() {
           </>} />
 
         <ConversationDrawer view={drawer} onClose={() => setDrawer(null)} language={language}
+          captionPreferences={{ value: captionPreferences, onChange: changeCaptionPreferences }}
+          callPresets={{ settings: { avatar: mode === 'rive' ? 'rive' : 'video', profileId, language, captions, spokenReplies },
+            profiles, onApply: applyPreset }}
           messages={adaptiveMode ? (conversation?.events ?? []).map(event => ({
             key: event.ordinal, anchor: `adaptive-event-${event.ordinal}`, content: event.content,
+            transcriptId: `${conversation.id}:${event.ordinal}`,
             role: event.kind === 'learner' ? 'user' : 'avatar',
             speakerLabel: event.kind === 'learner' ? 'You' : event.kind === 'coaching' ? 'Nathan · Coach' : 'Nathan · Prospect',
           })) : messages} chatLog={chatLog}
+          bookmarks={bookmarks} onToggleBookmark={message => { rememberSession(); toggleBookmark(message); }}
           onScroll={({ currentTarget }) => {
             const { scrollTop, scrollHeight, clientHeight } = currentTarget;
             followChat.current = scrollHeight - scrollTop - clientHeight < 64;
@@ -1118,9 +1256,13 @@ function App() {
             }),
             onContinue: () => setDrawer(null),
           }} />
+        {callSetupOpen && <CallSetup language={language} sessionId={sessionId} playback={callSetupPlayback}
+          onClose={() => setCallSetupOpen(false)} />}
       </main>
     </div>
   );
 }
 
-export default App;
+export default function LocalizedApp() {
+  return <UiLanguageProvider><App /></UiLanguageProvider>;
+}

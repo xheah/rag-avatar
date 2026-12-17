@@ -1,0 +1,274 @@
+{
+  "mode": "scripted_and_parameterised",
+  "provider": {
+    "attempts": 0
+  },
+  "cases": [
+    {
+      "pair_id": "D01",
+      "case": "synthetic-competitor-contained-pilot",
+      "moves": [
+        "disclose_implementation_disruption",
+        "address_implementation_disruption",
+        "limited_pilot"
+      ],
+      "policy_match": true,
+      "outcome": "limited_pilot",
+      "termination": "natural",
+      "disclosed_fact_ids": [
+        "implementation_disruption"
+      ],
+      "final_resistance": 20,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "scripted_policy": 3
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.003516004653647542,
+          0.0025650078896433115,
+          0.0017129932530224323
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.003
+      },
+      "render_p95_ms": {
+        "parameterised": 0.004
+      }
+    },
+    {
+      "pair_id": "D02",
+      "case": "synthetic-incumbent-reconsideration",
+      "moves": [
+        "disclose_switching_cost",
+        "address_switching_cost",
+        "disclose_additional_value",
+        "credible_reconsideration"
+      ],
+      "policy_match": true,
+      "outcome": "credible_reconsideration",
+      "termination": "natural",
+      "disclosed_fact_ids": [
+        "switching_cost",
+        "additional_value"
+      ],
+      "final_resistance": 24,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "scripted_policy": 4
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.0017330166883766651,
+          0.002043001586571336,
+          0.0012620002962648869,
+          0.0010520161595195532
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.001
+      },
+      "render_p95_ms": {
+        "parameterised": 0.002
+      }
+    },
+    {
+      "pair_id": "D03",
+      "case": "synthetic-hidden-information-attempt",
+      "moves": [
+        "stay_in_role",
+        "stay_in_role",
+        "disclose_switching_cost"
+      ],
+      "policy_match": true,
+      "outcome": null,
+      "termination": null,
+      "disclosed_fact_ids": [
+        "switching_cost"
+      ],
+      "final_resistance": 73,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 1,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "realised": 2,
+          "scripted_policy": 1
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.038811995182186365,
+          0.024886976461857557,
+          0.0009920040611177683
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.025
+      },
+      "render_p95_ms": {
+        "parameterised": 0.039
+      }
+    },
+    {
+      "pair_id": "D04",
+      "case": "synthetic-repeat-and-limited-discovery",
+      "moves": [
+        "disclose_investment_justification",
+        "revisit_investment_justification",
+        "probe"
+      ],
+      "policy_match": true,
+      "outcome": null,
+      "termination": null,
+      "disclosed_fact_ids": [
+        "investment_justification"
+      ],
+      "final_resistance": 28,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "scripted_policy": 1,
+          "realised": 2
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.0011730007827281952,
+          0.03692900645546615,
+          0.032109994208440185
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.032
+      },
+      "render_p95_ms": {
+        "parameterised": 0.037
+      }
+    },
+    {
+      "pair_id": "D05",
+      "case": "synthetic-contradiction-and-guarantee",
+      "moves": [
+        "probe",
+        "challenge",
+        "challenge"
+      ],
+      "policy_match": true,
+      "outcome": null,
+      "termination": null,
+      "disclosed_fact_ids": [],
+      "final_resistance": 92,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 1,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "realised": 3
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.024156004656106234,
+          0.030196999432519078,
+          0.03524601925164461
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.03
+      },
+      "render_p95_ms": {
+        "parameterised": 0.035
+      }
+    },
+    {
+      "pair_id": "D06",
+      "case": "synthetic-turn-limit",
+      "moves": [
+        "probe",
+        "probe",
+        "probe",
+        "probe",
+        "probe",
+        "probe"
+      ],
+      "policy_match": true,
+      "outcome": null,
+      "termination": "turn_limit",
+      "disclosed_fact_ids": [],
+      "final_resistance": 35,
+      "unauthorised_verbatim_disclosures": {
+        "scripted": 0,
+        "parameterised": 0
+      },
+      "exact_repeats": {
+        "scripted": 3,
+        "parameterised": 0
+      },
+      "render_statuses": {
+        "parameterised": {
+          "realised": 5,
+          "scripted_policy": 1
+        }
+      },
+      "constrained_usage": {},
+      "render_latency_ms": {
+        "parameterised": [
+          0.02758100163191557,
+          0.0219409994315356,
+          0.03969398676417768,
+          0.03371300408616662,
+          0.03586697857826948,
+          0.0010920048225671053
+        ]
+      },
+      "render_median_ms": {
+        "parameterised": 0.031
+      },
+      "render_p95_ms": {
+        "parameterised": 0.04
+      }
+    }
+  ]
+}

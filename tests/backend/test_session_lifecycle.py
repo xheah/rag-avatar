@@ -1,6 +1,8 @@
+import asyncio
 import logging
 import os
 import sqlite3
+from threading import Event
 
 from httpx import ASGITransport, AsyncClient
 
@@ -100,6 +102,49 @@ async def test_lock_contention_returns_retryable_failure(async_client):
         assert (await async_client.post("/api/clear", json={"session_id": "locked"})).status_code == 503
     result = await async_client.post("/api/chat", json={"session_id": "locked", "action": "start"})
     assert result.json()["quiz"]["phase"] == "question"
+
+
+async def test_failed_clear_preserves_ask_context(async_client, monkeypatch):
+    histories = []
+
+    async def coach(_question, _passages, history, _metrics, *, language):
+        histories.append(history)
+        yield "Ask for the buyer’s decision criteria."
+
+    monkeypatch.setattr("src.tutor.stream_coaching", coach)
+    session = {"session_id": "failed-clear-keeps-context"}
+    first = "How should I run a security review?"
+    reply = await async_client.post("/api/chat", json={**session, "action": "ask", "message": first})
+    assert reply.json()["response"]
+
+    with sqlite3.connect(os.environ["TUTOR_PRACTICE_DB"]) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        assert (await async_client.post("/api/clear", json=session)).status_code == 503
+
+    second = "How should I prepare for an internal approval?"
+    reply = await async_client.post("/api/chat", json={**session, "action": "ask", "message": second})
+    assert reply.json()["response"]
+    assert [item["content"] for item in histories[-1] if item["role"] == "user"] == [first]
+
+
+async def test_slow_practice_restore_keeps_health_endpoint_responsive(async_client, monkeypatch):
+    entered, release = Event(), Event()
+
+    def slow_restore(_key):
+        entered.set()
+        release.wait(2)
+        return None, []
+
+    monkeypatch.setattr(practice_store, "restore", slow_restore)
+    restore = asyncio.create_task(async_client.get("/api/practice/slow-restore"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 1)
+        assert (await async_client.get("/healthz")).status_code == 200
+        assert not restore.done()
+    finally:
+        release.set()
+        response = await restore
+    assert response.json() == {"quiz": None, "attempts": []}
 
 
 def test_existing_schema_migrates_in_place():

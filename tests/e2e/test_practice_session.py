@@ -84,6 +84,7 @@ def practice_server():
         patch.dict("os.environ", {"DEEPGRAM_API_KEY": "local-browser-fixture", "TUTOR_SESSION_SECRET": ""}),
         patch("src.tutor.assess_answer", grade),
         patch("src.turns.speak", talk),
+        patch("src.api.speak", talk),
         patch("src.api.process_audio_track", transcribe),
         patch("src.tutor.stream_coaching", coach),
         socket.socket() as listener,
@@ -120,6 +121,57 @@ def send_text(page, text):
 def open_transcript(page):
     page.get_by_role("button", name="Open transcript").click()
     return page.get_by_role("dialog", name="Transcript")
+
+
+def test_call_setup_checks_voice_without_adding_a_tutor_turn(practice_server, voice_practice_page):
+    _, utterances, _ = practice_server
+    page = voice_practice_page
+    page.get_by_label("Call settings").click()
+    page.get_by_role("button", name="Call setup").click()
+    setup = page.get_by_role("dialog", name="Call setup")
+    setup.get_by_role("button", name="Test microphone").click()
+    expect(setup.get_by_label("Microphone input level")).to_be_visible()
+    page.evaluate("window.playBackgroundNoise()")
+    page.wait_for_function("document.querySelector('meter').value > 0")
+    setup.get_by_role("button", name="Test transcription").click()
+    expect(setup.get_by_text("Say the test phrase now.")).to_be_visible()
+    utterances.put("My microphone works.")
+    expect(setup.get_by_text("My microphone works.")).to_be_visible()
+    expect(setup.get_by_text("Transcription received.")).to_be_visible()
+    setup.get_by_role("button", name="Play sample reply").click()
+    expect(setup.get_by_text("Voice sample finished.")).to_be_visible(timeout=8000)
+    page.keyboard.press("Escape")
+    expect(setup).to_have_count(0)
+    expect(page.get_by_label("Call settings")).to_be_focused()
+    expect(page.get_by_role("button", name="Turn mic on")).to_be_visible()
+    expect(open_transcript(page).get_by_role("article")).to_have_count(0)
+
+
+def test_transcript_download_and_bookmarks_survive_reload(practice_server, text_browser):
+    url, _, _ = practice_server
+    page = text_browser.new_page()
+    try:
+        page.goto(url)
+        page.get_by_role("button", name="Spoken replies").click()
+        page.get_by_role("button", name="Ask Nathan").click()
+        send_text(page, "How do I handle a price objection?")
+        transcript = open_transcript(page)
+        transcript.get_by_role("searchbox", name="Search transcript").fill("justify a higher price")
+        response = transcript.get_by_role("article", name="Tutor")
+        response.get_by_role("button", name="Bookmark excerpt").click()
+        response.get_by_role("checkbox", name="Select excerpt").check()
+        with page.expect_download() as downloaded:
+            transcript.get_by_role("button", name="Export selected (1)").click()
+        assert downloaded.value.path().read_text(encoding="utf-8") == (
+            "Nathan\nAsk what outcome would justify a higher price.\n"
+        )
+
+        page.reload()
+        transcript = open_transcript(page)
+        transcript.get_by_role("button", name="Bookmarks").click()
+        expect(transcript.get_by_role("article", name="Tutor")).to_contain_text("justify a higher price")
+    finally:
+        page.close()
 
 
 def test_text_practice_drawers_and_completed_round(practice_server, text_browser):
@@ -367,6 +419,33 @@ def voice_practice_page(practice_server, playwright_ctx):
         browser.close()
 
 
+def test_push_to_talk_releases_one_transcribed_turn(practice_server, voice_practice_page):
+    _, utterances, _ = practice_server
+    page = voice_practice_page
+    page.get_by_label("Call settings").click()
+    page.get_by_label("Microphone mode").select_option("push")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Enable push-to-talk").click()
+    hold = page.get_by_role("button", name="Hold to talk")
+    expect(hold).to_have_attribute("aria-disabled", "false", timeout=15_000)
+    requests = []
+    page.on("request", lambda request: requests.append(request) if request.url.endswith("/api/chat_stream") else None)
+
+    hold.hover()
+    page.mouse.down()
+    try:
+        expect(hold).to_have_attribute("aria-pressed", "true")
+        utterances.put("How do I handle a price objection?")
+        expect(page.get_by_label("Live transcript")).to_contain_text("price objection")
+        assert not requests
+    finally:
+        page.mouse.up()
+
+    page.wait_for_event("request", predicate=lambda request: request.url.endswith("/api/chat_stream"))
+    assert [request.post_data_json["message"] for request in requests] == ["How do I handle a price objection?"]
+    expect(hold).to_have_attribute("aria-pressed", "false")
+
+
 def test_voice_practice_uses_the_same_feedback_and_can_stop_audio(practice_server, voice_practice_page):
     _, utterances, _ = practice_server
     page = voice_practice_page
@@ -505,7 +584,7 @@ def test_mandarin_practice_resumes_in_same_browser_without_practice_data_menu(pr
         expect(page.get_by_role("button", name="Clear chat")).to_be_visible()
         page.get_by_label("Conversation language").select_option("zh")
         page.keyboard.press("Escape")
-        page.get_by_role("button", name="开始练习").click()
+        page.get_by_role("button", name="Start practice").click()
         expect(page.get_by_label("Nathan’s speech captions")).to_contain_text("你们的产品太贵了")
         page.reload()
         page.get_by_role("button", name="Resume practice").click()

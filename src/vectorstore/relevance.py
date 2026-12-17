@@ -2,7 +2,7 @@
 
 import re
 
-from src.vectorstore.playbook import normalize_query, topic_scores
+from src.vectorstore.playbook import BUYER_CONTEXT, normalize_query, topic_scores
 
 FACT = re.compile(
     r"\b(?:do we|are we|can we guarantee|does our|does your|is our|is your|are our|have we|"
@@ -27,6 +27,15 @@ PREMISE = re.compile(
 VERIFY = "I don’t have that product or contract detail in the playbook. Confirm it with the team responsible before promising it."
 CLARIFY = "What’s holding the buyer back: budget, internal approval, timing, or something else?"
 UNSUPPORTED = "I couldn’t find a relevant example in the sales playbook. Tell me a little more about the sales situation, or try a practice scenario."
+SALES_CONTEXT = re.compile(
+    r"\b(?:cfo|product demo|the demo|their (?:old|existing) platform|production like|"
+    r"sales pitch|sales objection|sales cycle|account executive)\b"
+)
+
+
+def has_sales_context(query):
+    normalized = normalize_query(query)
+    return bool(BUYER_CONTEXT.search(normalized) or SALES_CONTEXT.search(normalized) or any(topic_scores(query).values()))
 
 
 def question_scope(query):
@@ -45,11 +54,18 @@ def supporting_sources(answer, passages):
     # Verify the exact complete sentence a source is shown for. Paraphrases
     # remain readable, but the UI makes no attribution for them.
     normalized = " ".join(answer.casefold().replace("’", "'").split())
+    quoted_sentences = {
+        (curly or straight).strip().rstrip(".,!?")
+        for curly, straight in re.findall(r'“([^“”]+)”|"([^"]+)"', normalized)
+    }
+    sentence_start = r'(?:^|[.!?]\s+|[“"])'
     sources = []
     for passage in passages:
         for sentence in re.split(r"(?<=[.!?])\s+", passage.text):
             quote = " ".join(sentence.casefold().replace("’", "'").split())
-            if len(quote.split()) >= 6 and re.search(r"(?:^|[.!?]\s+|[“\"])" + re.escape(quote), normalized):
+            if len(quote.split()) < 6:
+                continue
+            if quote.rstrip(".!?") in quoted_sentences or re.search(sentence_start + re.escape(quote), normalized):
                 sources.append({**passage.reference(), "excerpt": sentence})
                 break
     return sources

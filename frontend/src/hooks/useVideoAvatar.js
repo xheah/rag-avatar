@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useUiLanguage } from '../uiLanguage.jsx';
 
 const TOKEN_TIMEOUT_MS = 8000;
 // Simli gives each attempt 15 seconds, with a short backoff before the first retry.
@@ -6,6 +7,24 @@ const STREAM_TIMEOUT_MS = 35000;
 const VIDEO_UNAVAILABLE = 'Video avatar disconnected. The animated avatar is ready.';
 const AVATAR_KEY = 'sales-tutor-video-avatar';
 const DEFAULT_AVATAR = 'daniel';
+
+const MANDARIN_NOTICE = {
+  [VIDEO_UNAVAILABLE]: '视频形象已断开，动画形象可以继续使用。',
+  'This video avatar is unavailable. The animated avatar is ready.': '此视频形象不可用，动画形象可以继续使用。',
+  'The Simli session expired before connecting. Try video again.': 'Simli 会话在连接前已过期，请重试视频连接。',
+  'Couldn’t start the Simli video stream. The animated avatar is ready.': '无法启动 Simli 视频流，动画形象可以继续使用。',
+  'Your browser blocked video playback. Try video again and select Play video.': '浏览器阻止了视频播放，请重试并选择“播放视频”。',
+  'Simli connected, but the browser didn’t play a video frame. The animated avatar is ready.': 'Simli 已连接，但浏览器未播放视频画面。动画形象可以继续使用。',
+  'The browser couldn’t join Simli’s WebRTC room. The animated avatar is ready.': '浏览器无法加入 Simli 的 WebRTC 房间，动画形象可以继续使用。',
+  'Simli’s WebRTC room didn’t deliver a video track. The animated avatar is ready.': 'Simli 的 WebRTC 房间未传送视频轨道，动画形象可以继续使用。',
+  'Couldn’t connect the video avatar. The animated avatar is ready.': '无法连接视频形象，动画形象可以继续使用。',
+  'Connecting video…': '正在连接视频…',
+  'Your browser paused the Simli stream. Select Play video to continue.': '浏览器已暂停 Simli 视频流。请选择“播放视频”继续。',
+  'The request for a Simli session timed out.': '请求 Simli 会话超时。',
+  'Video isn’t configured for this workspace. The animated avatar is ready.': '此工作区尚未配置视频，动画形象可以继续使用。',
+  'Couldn’t start the video avatar. The animated avatar is ready.': '无法启动视频形象，动画形象可以继续使用。',
+  'Couldn’t request a Simli session. The animated avatar is ready.': '无法请求 Simli 会话，动画形象可以继续使用。',
+};
 
 function startupMessage(error) {
   const reason = error instanceof Error ? error.message : String(error);
@@ -36,6 +55,7 @@ function release(session) {
 }
 
 export function useVideoAvatar(reportEvent) {
+  const { t } = useUiLanguage();
   const current = useRef(null);
   const video = useRef(null);
   const audio = useRef(null);
@@ -172,19 +192,22 @@ export function useVideoAvatar(reportEvent) {
     }
   };
 
-  const toggle = () => {
-    if (current.current) close(current.current);
-    else void connect(profileId);
+  const setAvatar = (nextMode, selected = profileId) => {
+    if (selected !== profileId) {
+      setProfileId(selected);
+      localStorage.setItem(AVATAR_KEY, selected);
+    }
+    const session = current.current;
+    if (nextMode === 'video' && session?.profileId === selected) return;
+    if (session) close(session);
+    if (nextMode === 'video') void connect(selected);
   };
+
+  const toggle = () => setAvatar(current.current ? 'rive' : 'video');
 
   const selectProfile = selected => {
     if (selected === profileId || !profiles.some(profile => profile.id === selected)) return;
-    setProfileId(selected);
-    localStorage.setItem(AVATAR_KEY, selected);
-    if (current.current) {
-      close(current.current);
-      void connect(selected);
-    }
+    setAvatar(current.current ? 'video' : 'rive', selected);
   };
 
   const loadProfiles = async () => {
@@ -199,5 +222,6 @@ export function useVideoAvatar(reportEvent) {
     }
   };
 
-  return { current, video, audio, mode, notice, toggle, needsPlay, playVideo, profileId, profiles, selectProfile, loadProfiles };
+  return { current, video, audio, mode, notice: t(notice, MANDARIN_NOTICE[notice]), toggle, needsPlay, playVideo,
+    profileId, profiles, selectProfile, loadProfiles, setAvatar };
 }

@@ -39,6 +39,35 @@ def spoken(turn):
     return "".join(event["content"] for event in turn if event["type"] == "chunk")
 
 
+async def test_call_setup_uses_a_fixed_sample_without_starting_practice(async_client, monkeypatch):
+    monkeypatch.setenv("SIMLI_MEI_MANDARIN_VOICE_ID", "test-mei")
+
+    async def sample(queue, emit, metrics, *, video_audio, language, voice_id):
+        assert video_audio and language == "zh" and voice_id == "test-mei"
+        assert "通话设置测试" in await queue.get()
+        assert await queue.get() is None
+        await emit({"type": "word_timestamps", "content": {}})
+        await emit({"type": "audio_chunk", "content": "AAA=", "sample_rate": 16000, "encoding": "pcm_s16le"})
+
+    monkeypatch.setattr("src.api.speak", sample)
+    response = await async_client.post("/api/call-setup/sample", json={
+        "session_id": "call-setup", "language": "zh", "avatar_id": "mei", "message": "Start quiz",
+    })
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    payload = response.json()
+    assert "通话设置测试" in payload["text"]
+    assert [event["type"] for event in payload["events"]] == ["audio_chunk"]
+    practice = await async_client.get("/api/practice/call-setup")
+    assert practice.json() == {"quiz": None, "attempts": []}
+
+
+async def test_call_setup_without_speech_configuration(async_client, monkeypatch):
+    monkeypatch.delenv("CARTESIA_API_KEY", raising=False)
+    response = await async_client.post("/api/call-setup/sample", json={"session_id": "call-setup"})
+    assert response.status_code == 503
+
+
 async def send(client, session, message, endpoint="/api/chat_stream", **options):
     response = await client.post(endpoint, json={"message": message, "session_id": session, "speak": False, **options})
     response.raise_for_status()
@@ -233,7 +262,7 @@ class TestTutorAPI:
         await process_audio_track(Track(), lambda: None, language="zh")
         await process_audio_track(Track(), lambda: None)
         assert urls[0]["model"] == ["nova-3"] and urls[0]["language"] == ["zh-CN"]
-        assert urls[1]["model"] == ["nova-2"]
+        assert urls[1]["model"] == ["nova-3"] and urls[1]["language"] == ["en"]
 
     async def test_website_serves_html_and_cross_origin_isolation(self, async_client):
         response = await async_client.get("/")
@@ -510,3 +539,41 @@ async def test_cancel_sends_cartesia_context_request(monkeypatch):
         await synthesis
     assert messages[-1] == {"context_id": messages[0]["context_id"], "cancel": True}
     assert metrics["tts_context_canceled"]
+
+
+async def test_truncated_cartesia_stream_marks_partial_audio_unavailable(monkeypatch):
+    from src.speech import speak
+
+    class Cartesia:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, _):
+            pass
+
+        async def __aiter__(self):
+            yield json.dumps({"type": "chunk", "data": "AAAAAA=="})
+
+    monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
+    monkeypatch.setattr("src.speech.websockets.connect", lambda *_args, **_kwargs: Cartesia())
+    reply = asyncio.Queue()
+    reply.put_nowait("Read this reply.")
+    reply.put_nowait(None)
+    emit, metrics = AsyncMock(), {}
+    await speak(reply, emit, metrics)
+    assert [call.args[0]["type"] for call in emit.await_args_list] == ["audio_chunk", "audio_unavailable"]
+    assert metrics["tts_fallback"] == "incomplete_audio"
+
+
+async def test_invalid_cartesia_sample_rate_emits_readable_fallback(monkeypatch):
+    from src.speech import speak
+
+    monkeypatch.setenv("CARTESIA_API_KEY", "test-cartesia")
+    monkeypatch.setenv("TUTOR_AUDIO_SAMPLE_RATE", "invalid")
+    emit, metrics = AsyncMock(), {}
+    await speak(asyncio.Queue(), emit, metrics)
+    emit.assert_awaited_once_with({"type": "audio_unavailable"})
+    assert metrics["tts_fallback"] == "invalid_format"

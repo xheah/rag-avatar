@@ -71,11 +71,18 @@ async def run_case(row, approach):
     return result
 
 
-async def evaluate(rows, approach):
-    cases = [await run_case(row, approach) for row in rows]
+async def evaluate(rows, approach, *, pacing_wait=None):
+    cases = []
     usage = Counter()
-    for case in cases:
+    for row in rows:
+        waiting = pacing_wait() if pacing_wait else 0
+        case = await run_case(row, approach)
+        if pacing_wait:
+            delay = round((pacing_wait() - waiting) * 1000, 1)
+            case["pacing_wait_ms"] = delay
+            case["elapsed_excluding_pacing_ms"] = max(0, round(case["elapsed_ms"] - delay, 1))
         usage.update(case["usage"])
+        cases.append(case)
     return {"approach": approach, "model": GROQ_MODEL, "usage": dict(usage),
             "provider_or_output_errors": sum("error" in case for case in cases), "cases": cases}
 
@@ -94,7 +101,13 @@ def main():
         get_async_llm_client()
     except ValueError as error:
         parser.error(str(error))
-    result = asyncio.run(evaluate(rows, args.approach))
+    from src.ingestion.evaluate_paced import BatchStopped, benchmark_slot
+
+    try:
+        with benchmark_slot():
+            result = asyncio.run(evaluate(rows, args.approach))
+    except BatchStopped as error:
+        parser.error(str(error))
     print(json.dumps(result, indent=2))
     return int(result["provider_or_output_errors"] == len(rows))
 

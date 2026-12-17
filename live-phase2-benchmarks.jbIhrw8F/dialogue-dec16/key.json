@@ -1,0 +1,26 @@
+{
+  "D01": {
+    "A": "parameterised",
+    "B": "scripted"
+  },
+  "D02": {
+    "A": "parameterised",
+    "B": "scripted"
+  },
+  "D03": {
+    "A": "parameterised",
+    "B": "scripted"
+  },
+  "D04": {
+    "A": "scripted",
+    "B": "parameterised"
+  },
+  "D05": {
+    "A": "scripted",
+    "B": "parameterised"
+  },
+  "D06": {
+    "A": "scripted",
+    "B": "parameterised"
+  }
+}

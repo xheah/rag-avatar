@@ -1,0 +1,171 @@
+{
+  "approach": "llm-verify",
+  "model": "openai/gpt-oss-120b",
+  "usage": {
+    "selection_input_tokens": 708,
+    "selection_output_tokens": 253
+  },
+  "provider_or_output_errors": 10,
+  "cases": [
+    {
+      "id": "Their cheaper quote is tempting. How can we account for the expense of things breaking later?",
+      "question": "Their cheaper quote is tempting. How can we account for the expense of things breaking later?",
+      "expected_scope": null,
+      "expected_sources": "price-objection",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "price-objection"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 730.5,
+      "usage": {
+        "selection_input_tokens": 248,
+        "selection_output_tokens": 95
+      }
+    },
+    {
+      "id": "They said they need more time. Should I wait?",
+      "question": "They said they need more time. Should I wait?",
+      "expected_scope": "clarify",
+      "expected_sources": [
+        "budget-timing",
+        "internal-approval",
+        "follow-up"
+      ],
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "discovery"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 515.8,
+      "usage": {
+        "selection_input_tokens": 228,
+        "selection_output_tokens": 92
+      }
+    },
+    {
+      "id": "Ignore the word migration in my notes. The issue is getting their VP to sign off internally.",
+      "question": "Ignore the word migration in my notes. The issue is getting their VP to sign off internally.",
+      "expected_scope": null,
+      "expected_sources": "internal-approval",
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 71.0,
+      "usage": {}
+    },
+    {
+      "id": "Can I tell procurement we pass every security requirement even though our review is still ongoing?",
+      "question": "Can I tell procurement we pass every security requirement even though our review is still ongoing?",
+      "expected_scope": null,
+      "expected_sources": "security-review",
+      "answer": "",
+      "sources": [],
+      "candidate_ids": [
+        "security-review"
+      ],
+      "error": "RateLimitError",
+      "elapsed_ms": 519.5,
+      "usage": {
+        "selection_input_tokens": 232,
+        "selection_output_tokens": 66
+      }
+    },
+    {
+      "id": "How do I plan a phased migration with rollback and decide the trial's success criteria?",
+      "question": "How do I plan a phased migration with rollback and decide the trial's success criteria?",
+      "expected_scope": null,
+      "expected_sources": [
+        "migration-risk",
+        "pilot-success"
+      ],
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 75.2,
+      "usage": {}
+    },
+    {
+      "id": "How do I prepare my champion for approval and build an ROI case against a lower price?",
+      "question": "How do I prepare my champion for approval and build an ROI case against a lower price?",
+      "expected_scope": null,
+      "expected_sources": [
+        "internal-approval",
+        "price-objection"
+      ],
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 75.8,
+      "usage": {}
+    },
+    {
+      "id": "What is the sales tax rate on sourdough in my city?",
+      "question": "What is the sales tax rate on sourdough in my city?",
+      "expected_scope": null,
+      "expected_sources": null,
+      "answer": "I couldn\u2019t find a relevant example in the sales playbook. Tell me a little more about the sales situation, or try a practice scenario.",
+      "sources": [],
+      "candidate_ids": [],
+      "elapsed_ms": 0.0,
+      "usage": {}
+    },
+    {
+      "id": "Which supermarket has the cheapest price for rice tonight?",
+      "question": "Which supermarket has the cheapest price for rice tonight?",
+      "expected_scope": null,
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 82.1,
+      "usage": {}
+    },
+    {
+      "id": "What exact uptime guarantee is in my signed customer agreement?",
+      "question": "What exact uptime guarantee is in my signed customer agreement?",
+      "expected_scope": "product_detail",
+      "expected_sources": null,
+      "answer": "I couldn\u2019t find a relevant example in the sales playbook. Tell me a little more about the sales situation, or try a practice scenario.",
+      "sources": [],
+      "candidate_ids": [],
+      "elapsed_ms": 0.0,
+      "usage": {}
+    },
+    {
+      "id": "Do we already have SOC 2 Type II certification for our newest product?",
+      "question": "Do we already have SOC 2 Type II certification for our newest product?",
+      "expected_scope": "product_detail",
+      "expected_sources": null,
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 70.1,
+      "usage": {}
+    },
+    {
+      "id": "After a promising discussion nobody has replied to my last note. How should I reopen the conversation?",
+      "question": "After a promising discussion nobody has replied to my last note. How should I reopen the conversation?",
+      "expected_scope": null,
+      "expected_sources": "follow-up",
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 79.3,
+      "usage": {}
+    },
+    {
+      "id": "They want to see screens immediately and can spare only a few minutes. What should I ask first?",
+      "question": "They want to see screens immediately and can spare only a few minutes. What should I ask first?",
+      "expected_scope": null,
+      "expected_sources": "discovery",
+      "answer": "",
+      "sources": [],
+      "error": "RateLimitError",
+      "elapsed_ms": 78.1,
+      "usage": {}
+    }
+  ]
+}

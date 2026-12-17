@@ -20,7 +20,7 @@ from src.llm.tutor import assess_answer, stream_coaching
 from src.utils.state import QuizProgress
 from src.vectorstore.database_creation import load_sales_scenarios
 from src.vectorstore.playbook import DEFAULT_SEARCH_MODE, search_playbook
-from src.vectorstore.relevance import CLARIFY, UNSUPPORTED, VERIFY, question_scope, supporting_sources
+from src.vectorstore.relevance import CLARIFY, UNSUPPORTED, VERIFY, has_sales_context, question_scope, supporting_sources
 
 logger = logging.getLogger(__name__)
 TurnAction = Literal["auto", "ask", "start", "answer", "next", "retry", "end"]
@@ -189,15 +189,17 @@ async def tutor_events(
             query, re.I,
         ):
             recent = next((item["content"] for item in reversed(history) if item["role"] == "user"), "")
-            lookup = f"{recent[-480:]} {query}"
+            lookup = f"{recent[-480:]} {lookup}"
         search_query = f"{lookup} {mandarin.lookup_terms(lookup)}" if zh else lookup
         started = perf_counter()
-        try:
-            passages = await asyncio.wait_for(asyncio.to_thread(search_playbook, search_query), timeout=2.0)
-        except Exception as error:
-            logger.warning("Playbook search unavailable: %s", type(error).__name__)
-            passages = await asyncio.to_thread(search_playbook, search_query, mode=DEFAULT_SEARCH_MODE)
-            metrics["retrieval_fallback"] = True
+        passages = []
+        if has_sales_context(search_query):
+            try:
+                passages = await asyncio.wait_for(asyncio.to_thread(search_playbook, search_query), timeout=2.0)
+            except Exception as error:
+                logger.warning("Playbook search unavailable: %s", type(error).__name__)
+                passages = await asyncio.to_thread(search_playbook, search_query, mode=DEFAULT_SEARCH_MODE)
+                metrics["retrieval_fallback"] = True
         metrics["retrieval_ms"] = round(1000 * (perf_counter() - started), 1)
         if passages:
             if scope == "search":
@@ -225,7 +227,7 @@ async def tutor_events(
         else:
             metrics["answer_scope"] = "unsupported"
             unsupported = mandarin.UNSUPPORTED if zh else UNSUPPORTED
-            yield text_event(unsupported if scope != "partial" else verify)
+            yield text_event(f"{verify} {unsupported}" if scope == "partial" else unsupported)
             yield explanation("销售手册里没有足够的资料来回答这个问题。"
                               if zh else "The sales playbook search found insufficient material for this question.")
         yield {"type": "outcome", "progress": progress, "route": "RAG"}
